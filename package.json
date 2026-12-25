@@ -1,0 +1,13 @@
+{
+  "name": "llm-gateway",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=apps/api",
+    "build:api": "npm run build --workspace=apps/api",
+    "test:api": "npm run test --workspace=apps/api",
+    "typecheck:api": "npm run typecheck --workspace=apps/api"
+  }
+}
