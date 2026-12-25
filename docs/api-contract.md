@@ -1,0 +1,178 @@
+# API Contract
+
+All endpoints are versioned under `/v1` except health checks. Requests and responses use JSON (`Content-Type: application/json`), except streaming completions which use Server-Sent Events (`text/event-stream`).
+
+## Standard Headers
+
+Every response includes:
+- `X-Request-Id` — Unique ID for tracing this request in logs and `request_logs`
+
+Gateway endpoints (`/v1/chat/completions`) also include:
+- `X-RateLimit-Limit` — Max requests per minute for this key
+- `X-RateLimit-Remaining` — Requests left in the current window
+- `X-RateLimit-Reset` — Unix timestamp when the window resets
+- `X-Cache` — `HIT` or `MISS` (for non-streaming requests)
+- `X-Served-Model` — Model slug that actually answered (shows if fallback ran)
+
+## Consistent Error Format
+
+Every `4xx` and `5xx` error returns the exact same shape:
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Rate limit of 60 requests per minute exceeded.",
+    "requestId": "req_01j8z4m9x2k7...",
+    "details": {}
+  }
+}
+```
+
+Common error codes:
+- `VALIDATION_ERROR` (`400`) — Request body or query failed Zod validation
+- `UNAUTHORIZED` (`401`) — Missing, invalid, or revoked API key / session
+- `FORBIDDEN` (`403`) — Authenticated user does not own the resource
+- `NOT_FOUND` (`404`) — Resource does not exist
+- `CONFLICT` (`409`) — Duplicate email or conflicting rule
+- `RATE_LIMIT_EXCEEDED` (`429`) — Key exceeded its RPM limit
+- `UPSTREAM_PROVIDER_ERROR` (`502`) — All primary and fallback providers failed
+- `INTERNAL_ERROR` (`500`) — Unexpected server error (never leaks stack traces)
+
+---
+
+## 1. Health Endpoints (No Auth)
+
+### `GET /health/live`
+Checks that the Node.js process is running.
+```json
+{ "status": "ok" }
+```
+
+### `GET /health/ready`
+Checks PostgreSQL and Redis connectivity. Returns `503` if either is down.
+```json
+{ "status": "ok", "services": { "database": "up", "redis": "up" } }
+```
+
+---
+
+## 2. Gateway Endpoints (API Key Auth)
+
+Auth header: `Authorization: Bearer lgw_live_...`
+
+### `GET /v1/models`
+Lists enabled models available through the gateway.
+```json
+{
+  "data": [
+    {
+      "id": "llama-3.3-70b-versatile",
+      "provider": "groq",
+      "inputCostPer1m": "0.590000",
+      "outputCostPer1m": "0.790000"
+    }
+  ]
+}
+```
+
+### `POST /v1/chat/completions`
+OpenAI-compatible chat completion endpoint with rate limiting, caching (when `stream: false`), fallback, and async cost logging.
+
+Request body:
+```json
+{
+  "model": "llama-3.3-70b-versatile",
+  "messages": [
+    { "role": "system", "content": "You are a helpful assistant." },
+    { "role": "user", "content": "Explain HTTP status 429 in one sentence." }
+  ],
+  "temperature": 0.2,
+  "max_tokens": 200,
+  "stream": false
+}
+```
+
+Response (`200 OK`, when `stream: false`):
+```json
+{
+  "id": "chatcmpl_01j8z4m9...",
+  "object": "chat.completion",
+  "created": 1766650000,
+  "model": "llama-3.3-70b-versatile",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "HTTP 429 means you sent too many requests in a short time and need to slow down."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 28,
+    "completion_tokens": 20,
+    "total_tokens": 48
+  }
+}
+```
+
+Response (`200 OK`, when `stream: true`):
+- `Content-Type: text/event-stream`
+- Sends `data: {...}\n\n` chunks as tokens arrive
+- Ends with `data: [DONE]\n\n`
+
+---
+
+## 3. Dashboard Auth Endpoints
+
+Auth uses an `httpOnly` session cookie (so browser JavaScript cannot steal the token).
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/v1/auth/register` | Create account (`email`, `password`) |
+| `POST` | `/v1/auth/login` | Sign in and set session cookie |
+| `POST` | `/v1/auth/logout` | Clear session cookie |
+| `GET` | `/v1/auth/me` | Return current user |
+
+---
+
+## 4. Management Endpoints (Dashboard Session Auth)
+
+### Projects
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/projects` | List user's projects |
+| `POST` | `/v1/projects` | Create project (`name`) |
+| `GET` | `/v1/projects/:projectId` | Get one project |
+| `PATCH` | `/v1/projects/:projectId` | Rename project |
+| `DELETE` | `/v1/projects/:projectId` | Delete project |
+
+### API Keys
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/projects/:projectId/keys` | List keys (returns `keyPrefix`, never the raw key or hash) |
+| `POST` | `/v1/projects/:projectId/keys` | Create key (`name`, `rateLimitRpm?`, `monthlyBudgetUsd?`). Raw `key` is returned **once** here. |
+| `DELETE` | `/v1/projects/:projectId/keys/:keyId` | Revoke key (`revoked_at = now()`) |
+
+### Routing / Fallback Rules
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/projects/:projectId/routing` | List fallback chains for the project |
+| `PUT` | `/v1/projects/:projectId/routing` | Replace fallback chain for a `requestedModel` |
+
+---
+
+## 5. Usage & Cost Analytics Endpoints (Dashboard Session Auth)
+
+Query parameters supported on all three endpoints:
+- `projectId` (required)
+- `from` / `to` (ISO-8601 UTC dates, defaults to last 7 days)
+- `apiKeyId` (optional filter)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate, avg latency |
+| `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`) for Recharts |
+| `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`) |
