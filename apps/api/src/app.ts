@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { registerErrorHandling } from "./plugins/error-handler.js";
 import { healthRoutes } from "./routes/health.js";
 
 export interface BuildAppOptions {
@@ -19,8 +21,18 @@ export async function buildApp(options: BuildAppOptions = {}) {
         level: options.logLevel ?? "info",
       };
 
-  const app = Fastify({ logger });
+  const app = Fastify({
+    logger,
+    genReqId: (req) => {
+      const header = req.headers["x-request-id"];
+      if (typeof header === "string" && header.length > 0 && header.length <= 64) {
+        return header;
+      }
+      return `req_${randomUUID()}`;
+    },
+  });
 
+  registerErrorHandling(app);
   await app.register(healthRoutes);
 
   return app;
