@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { registerErrorHandling } from "./plugins/error-handler.js";
-import { healthRoutes } from "./routes/health.js";
+import { healthRoutes, type ReadinessChecks } from "./routes/health.js";
 
 export interface BuildAppOptions {
   logLevel?: string;
   prettyLogs?: boolean;
+  readiness?: ReadinessChecks;
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -33,7 +34,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   registerErrorHandling(app);
-  await app.register(healthRoutes);
+  await app.register(healthRoutes, { readiness: options.readiness });
 
   return app;
 }
