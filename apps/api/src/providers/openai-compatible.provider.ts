@@ -1,0 +1,83 @@
+import { AppError } from "../lib/errors.js";
+import type {
+  ChatCompletionRequest,
+  ChatCompletionResponse,
+  LlmProvider,
+} from "./types.js";
+
+export interface OpenAiCompatibleProviderConfig {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  allowedModelSuffix?: string;
+  timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
+  fetchFn?: typeof fetch;
+}
+
+export class OpenAiCompatibleProvider implements LlmProvider {
+  readonly name: string;
+  private readonly baseUrl: string;
+  private readonly apiKey: string;
+  private readonly allowedModelSuffix?: string;
+  private readonly timeoutMs: number;
+  private readonly extraHeaders: Record<string, string>;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(config: OpenAiCompatibleProviderConfig) {
+    this.name = config.name;
+    this.baseUrl = config.baseUrl.replace(/\/+$/, "");
+    this.apiKey = config.apiKey;
+    this.allowedModelSuffix = config.allowedModelSuffix;
+    this.timeoutMs = config.timeoutMs ?? 30_000;
+    this.extraHeaders = config.extraHeaders ?? {};
+    this.fetchFn = config.fetchFn ?? fetch;
+  }
+
+  async chatCompletion(
+    request: ChatCompletionRequest,
+  ): Promise<ChatCompletionResponse> {
+    if (
+      this.allowedModelSuffix &&
+      !request.model.endsWith(this.allowedModelSuffix)
+    ) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Provider ${this.name} only allows models ending in "${this.allowedModelSuffix}".`,
+      );
+    }
+
+    const url = `${this.baseUrl}/chat/completions`;
+    const response = await this.fetchFn(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+        ...this.extraHeaders,
+      },
+      body: JSON.stringify({
+        model: request.model,
+        messages: request.messages,
+        ...(request.temperature !== undefined
+          ? { temperature: request.temperature }
+          : {}),
+        ...(request.max_tokens !== undefined
+          ? { max_tokens: request.max_tokens }
+          : {}),
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    if (!response.ok) {
+      throw new AppError(
+        502,
+        "UPSTREAM_PROVIDER_ERROR",
+        `Provider ${this.name} returned HTTP ${response.status}.`,
+      );
+    }
+
+    return (await response.json()) as ChatCompletionResponse;
+  }
+}
