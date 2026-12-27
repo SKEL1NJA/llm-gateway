@@ -1,0 +1,221 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { hashApiKey } from "../lib/api-key.js";
+import { AppError } from "../lib/errors.js";
+import type {
+  ChatCompletionResponse,
+  LlmProvider,
+} from "../providers/types.js";
+import type { UsageLogJob } from "../queues/usage-log.queue.js";
+import {
+  buildCacheKey,
+  getCachedResponse,
+  setCachedResponse,
+  type CacheStore,
+} from "../services/cache.service.js";
+import { calculateCostUsd } from "../services/cost.service.js";
+import { runWithFallback } from "../services/fallback.service.js";
+import {
+  checkRateLimit,
+  type RateLimitStore,
+} from "../services/rate-limit.service.js";
+
+export interface AuthenticatedApiKey {
+  id: string;
+  projectId: string;
+  rateLimitRpm: number;
+  revokedAt: Date | null;
+}
+
+export interface GatewayModel {
+  id: string;
+  slug: string;
+  provider: string;
+  inputCostPer1m: string;
+  outputCostPer1m: string;
+}
+
+export interface GatewayDeps {
+  findApiKeyByHash: (keyHash: string) => Promise<AuthenticatedApiKey | null>;
+  listEnabledModels: () => Promise<GatewayModel[]>;
+  resolveRoutingTargets: (
+    projectId: string,
+    requestedModel: string,
+  ) => Promise<GatewayModel[]>;
+  providers: Map<string, LlmProvider>;
+  rateLimitStore: RateLimitStore;
+  cacheStore: CacheStore;
+  enqueueUsageLog: (job: UsageLogJob) => Promise<void>;
+}
+
+const chatCompletionBodySchema = z.object({
+  model: z.string().min(1),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["system", "user", "assistant"]),
+        content: z.string(),
+      }),
+    )
+    .min(1),
+  temperature: z.number().min(0).max(2).optional(),
+  max_tokens: z.number().int().positive().optional(),
+  stream: z.boolean().optional().default(false),
+});
+
+function extractBearerToken(header: string | undefined): string {
+  if (!header || !header.startsWith("Bearer ")) {
+    throw new AppError(401, "UNAUTHORIZED", "Missing or invalid API key.");
+  }
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) {
+    throw new AppError(401, "UNAUTHORIZED", "Missing or invalid API key.");
+  }
+  return token;
+}
+
+export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
+  app,
+  { deps },
+) => {
+  async function authenticate(authHeader: string | undefined) {
+    const rawKey = extractBearerToken(authHeader);
+    const keyHash = hashApiKey(rawKey);
+    const apiKey = await deps.findApiKeyByHash(keyHash);
+
+    if (!apiKey || apiKey.revokedAt !== null) {
+      throw new AppError(401, "UNAUTHORIZED", "Invalid or revoked API key.");
+    }
+
+    return apiKey;
+  }
+
+  app.get("/v1/models", async (request) => {
+    await authenticate(request.headers.authorization);
+    const models = await deps.listEnabledModels();
+
+    return {
+      data: models.map((model) => ({
+        id: model.slug,
+        provider: model.provider,
+        inputCostPer1m: model.inputCostPer1m,
+        outputCostPer1m: model.outputCostPer1m,
+      })),
+    };
+  });
+
+  app.post("/v1/chat/completions", async (request, reply) => {
+    const startedAt = Date.now();
+    const apiKey = await authenticate(request.headers.authorization);
+
+    const rate = await checkRateLimit(
+      deps.rateLimitStore,
+      apiKey.id,
+      apiKey.rateLimitRpm,
+    );
+    reply.header("X-RateLimit-Limit", String(rate.limit));
+    reply.header("X-RateLimit-Remaining", String(rate.remaining));
+    reply.header("X-RateLimit-Reset", String(rate.resetAt));
+
+    if (!rate.allowed) {
+      throw new AppError(
+        429,
+        "RATE_LIMIT_EXCEEDED",
+        `Rate limit of ${rate.limit} requests per minute exceeded.`,
+      );
+    }
+
+    const body = chatCompletionBodySchema.parse(request.body);
+    const cacheKey = buildCacheKey(body);
+
+    if (!body.stream) {
+      const cached = await getCachedResponse<ChatCompletionResponse>(
+        deps.cacheStore,
+        cacheKey,
+      );
+
+      if (cached) {
+        reply.header("X-Cache", "HIT");
+        reply.header("X-Served-Model", cached.model);
+
+        void deps.enqueueUsageLog({
+          requestId: request.id,
+          projectId: apiKey.projectId,
+          apiKeyId: apiKey.id,
+          requestedModel: body.model,
+          servedModelId: null,
+          statusCode: 200,
+          isStream: false,
+          cacheHit: true,
+          fallbackUsed: false,
+          promptTokens: cached.usage.prompt_tokens,
+          completionTokens: cached.usage.completion_tokens,
+          totalTokens: cached.usage.total_tokens,
+          costUsd: "0.000000",
+          latencyMs: Date.now() - startedAt,
+          errorCode: null,
+        });
+
+        return reply.code(200).send(cached);
+      }
+    }
+
+    reply.header("X-Cache", "MISS");
+
+    const targets = await deps.resolveRoutingTargets(
+      apiKey.projectId,
+      body.model,
+    );
+    const availableTargets = targets.filter((t) =>
+      deps.providers.has(t.provider),
+    );
+
+    const outcome = await runWithFallback(availableTargets, async (target) => {
+      const provider = deps.providers.get(target.provider);
+      if (!provider) {
+        throw new Error(`Provider ${target.provider} is not configured.`);
+      }
+      return provider.chatCompletion({
+        model: target.slug,
+        messages: body.messages,
+        temperature: body.temperature,
+        max_tokens: body.max_tokens,
+        stream: body.stream,
+      });
+    });
+
+    const response = outcome.result;
+    const costUsd = calculateCostUsd({
+      promptTokens: response.usage.prompt_tokens,
+      completionTokens: response.usage.completion_tokens,
+      inputCostPer1m: outcome.target.inputCostPer1m,
+      outputCostPer1m: outcome.target.outputCostPer1m,
+    });
+
+    if (!body.stream) {
+      await setCachedResponse(deps.cacheStore, cacheKey, response);
+    }
+
+    reply.header("X-Served-Model", outcome.target.slug);
+
+    void deps.enqueueUsageLog({
+      requestId: request.id,
+      projectId: apiKey.projectId,
+      apiKeyId: apiKey.id,
+      requestedModel: body.model,
+      servedModelId: outcome.target.id,
+      statusCode: 200,
+      isStream: body.stream,
+      cacheHit: false,
+      fallbackUsed: outcome.fallbackUsed,
+      promptTokens: response.usage.prompt_tokens,
+      completionTokens: response.usage.completion_tokens,
+      totalTokens: response.usage.total_tokens,
+      costUsd,
+      latencyMs: Date.now() - startedAt,
+      errorCode: null,
+    });
+
+    return reply.code(200).send(response);
+  });
+};
