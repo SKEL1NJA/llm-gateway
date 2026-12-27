@@ -7,6 +7,7 @@ import {
   managementRoutes,
   type ManagementDeps,
 } from "./routes/management.js";
+import { usageRoutes, type UsageDeps } from "./routes/usage.js";
 
 export interface BuildAppOptions {
   logLevel?: string;
@@ -14,6 +15,7 @@ export interface BuildAppOptions {
   readiness?: ReadinessChecks;
   gateway?: GatewayDeps;
   management?: ManagementDeps;
+  usage?: UsageDeps;
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -49,6 +51,10 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   if (options.management) {
     await app.register(managementRoutes, { deps: options.management });
+  }
+
+  if (options.usage) {
+    await app.register(usageRoutes, { deps: options.usage });
   }
 
   return app;
