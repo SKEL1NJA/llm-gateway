@@ -1,0 +1,84 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { AppError } from "../lib/errors.js";
+import { hashPassword, verifyPassword } from "../lib/password.js";
+import {
+  extractBearerToken,
+  signSessionToken,
+  verifySessionToken,
+} from "../lib/session.js";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  passwordHash: string;
+}
+
+export interface AuthDeps {
+  sessionSecret: string;
+  findUserByEmail: (email: string) => Promise<AuthUser | null>;
+  findUserById: (id: string) => Promise<{ id: string; email: string } | null>;
+  createUser: (email: string, passwordHash: string) => Promise<{ id: string; email: string }>;
+}
+
+const authBodySchema = z.object({
+  email: z.string().email().transform((e) => e.trim().toLowerCase()),
+  password: z.string().min(8).max(128),
+});
+
+export const authRoutes: FastifyPluginAsync<{ deps: AuthDeps }> = async (
+  app,
+  { deps },
+) => {
+  app.post("/v1/auth/register", async (request, reply) => {
+    const body = authBodySchema.parse(request.body);
+    const existing = await deps.findUserByEmail(body.email);
+    if (existing) {
+      throw new AppError(409, "CONFLICT", "Email is already registered.");
+    }
+
+    const user = await deps.createUser(body.email, hashPassword(body.password));
+    const token = signSessionToken(user.id, deps.sessionSecret);
+
+    return reply.code(201).send({
+      data: {
+        id: user.id,
+        email: user.email,
+        token,
+      },
+    });
+  });
+
+  app.post("/v1/auth/login", async (request) => {
+    const body = authBodySchema.parse(request.body);
+    const user = await deps.findUserByEmail(body.email);
+
+    if (!user || !verifyPassword(body.password, user.passwordHash)) {
+      throw new AppError(401, "UNAUTHORIZED", "Invalid email or password.");
+    }
+
+    const token = signSessionToken(user.id, deps.sessionSecret);
+    return {
+      data: {
+        id: user.id,
+        email: user.email,
+        token,
+      },
+    };
+  });
+
+  app.get("/v1/auth/me", async (request) => {
+    const token = extractBearerToken(request.headers.authorization);
+    const userId = token ? verifySessionToken(token, deps.sessionSecret) : null;
+    if (!userId) {
+      throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
+    }
+
+    const user = await deps.findUserById(userId);
+    if (!user) {
+      throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
+    }
+
+    return { data: user };
+  });
+};

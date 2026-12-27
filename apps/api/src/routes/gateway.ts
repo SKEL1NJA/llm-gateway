@@ -170,6 +170,70 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       deps.providers.has(t.provider),
     );
 
+    if (body.stream) {
+      const streamOutcome = await runWithFallback(
+        availableTargets,
+        async (target) => {
+          const provider = deps.providers.get(target.provider);
+          if (!provider || !provider.chatCompletionStream) {
+            throw new Error(`Provider ${target.provider} does not support streaming.`);
+          }
+          return provider.chatCompletionStream({
+            model: target.slug,
+            messages: body.messages,
+            temperature: body.temperature,
+            max_tokens: body.max_tokens,
+            stream: true,
+          });
+        },
+      );
+
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+        "X-Request-Id": request.id,
+        "X-RateLimit-Limit": String(rate.limit),
+        "X-RateLimit-Remaining": String(rate.remaining),
+        "X-RateLimit-Reset": String(rate.resetAt),
+        "X-Cache": "MISS",
+        "X-Served-Model": streamOutcome.target.slug,
+      });
+
+      const reader = streamOutcome.result.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          reply.raw.write(value);
+        }
+      } finally {
+        reader.releaseLock();
+        reply.raw.end();
+      }
+
+      void deps.enqueueUsageLog({
+        requestId: request.id,
+        projectId: apiKey.projectId,
+        apiKeyId: apiKey.id,
+        requestedModel: body.model,
+        servedModelId: streamOutcome.target.id,
+        statusCode: 200,
+        isStream: true,
+        cacheHit: false,
+        fallbackUsed: streamOutcome.fallbackUsed,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        costUsd: "0.000000",
+        latencyMs: Date.now() - startedAt,
+        errorCode: null,
+      });
+
+      return;
+    }
+
     const outcome = await runWithFallback(availableTargets, async (target) => {
       const provider = deps.providers.get(target.provider);
       if (!provider) {
@@ -180,7 +244,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
         messages: body.messages,
         temperature: body.temperature,
         max_tokens: body.max_tokens,
-        stream: body.stream,
+        stream: false,
       });
     });
 
@@ -192,9 +256,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       outputCostPer1m: outcome.target.outputCostPer1m,
     });
 
-    if (!body.stream) {
-      await setCachedResponse(deps.cacheStore, cacheKey, response);
-    }
+    await setCachedResponse(deps.cacheStore, cacheKey, response);
 
     reply.header("X-Served-Model", outcome.target.slug);
 
@@ -205,7 +267,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       requestedModel: body.model,
       servedModelId: outcome.target.id,
       statusCode: 200,
-      isStream: body.stream,
+      isStream: false,
       cacheHit: false,
       fallbackUsed: outcome.fallbackUsed,
       promptTokens: response.usage.prompt_tokens,

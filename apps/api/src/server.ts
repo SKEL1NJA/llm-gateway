@@ -2,10 +2,36 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { createRedisClient } from "./lib/redis.js";
+import { extractBearerToken, verifySessionToken } from "./lib/session.js";
+import { createProviderRegistry } from "./providers/registry.js";
+import {
+  createUsageLogQueue,
+  createUsageLogWorker,
+} from "./queues/usage-log.queue.js";
+import { createGatewayRepository } from "./repositories/gateway.repository.js";
+import { createManagementRepository } from "./repositories/management.repository.js";
+import { saveRequestLog } from "./repositories/request-log.repository.js";
+import { createUsageRepository } from "./repositories/usage.repository.js";
 
 async function start() {
   const env = loadEnv();
   const redis = createRedisClient(env.REDIS_URL);
+
+  const bullConnection = { url: env.REDIS_URL };
+  const usageLogQueue = createUsageLogQueue(bullConnection);
+  const usageLogWorker = createUsageLogWorker(bullConnection, (job) =>
+    saveRequestLog(prisma, job),
+  );
+
+  const providers = createProviderRegistry(env);
+  const gatewayRepo = createGatewayRepository(prisma);
+  const managementRepo = createManagementRepository(prisma);
+  const usageRepo = createUsageRepository(prisma);
+
+  const getSessionUserId = async (authHeader: string | undefined) => {
+    const token = extractBearerToken(authHeader);
+    return token ? verifySessionToken(token, env.SESSION_SECRET) : null;
+  };
 
   const app = await buildApp({
     logLevel: env.LOG_LEVEL,
@@ -18,11 +44,66 @@ async function start() {
         await redis.ping();
       },
     },
+    auth: {
+      sessionSecret: env.SESSION_SECRET,
+      findUserByEmail: managementRepo.findUserByEmail,
+      findUserById: managementRepo.findUserById,
+      createUser: managementRepo.createUser,
+    },
+    gateway: {
+      ...gatewayRepo,
+      providers,
+      rateLimitStore: {
+        async increment(key, ttlSeconds) {
+          const count = await redis.incr(key);
+          if (count === 1) {
+            await redis.expire(key, ttlSeconds);
+          }
+          return count;
+        },
+      },
+      cacheStore: {
+        async get(key) {
+          return redis.get(key);
+        },
+        async set(key, value, ttlSeconds) {
+          await redis.set(key, value, "EX", ttlSeconds);
+        },
+      },
+      enqueueUsageLog: async (job) => {
+        await usageLogQueue.add("log", job);
+      },
+    },
+    management: {
+      getSessionUserId,
+      listProjects: managementRepo.listProjects,
+      createProject: managementRepo.createProject,
+      findProject: managementRepo.findProject,
+      deleteProject: managementRepo.deleteProject,
+      listApiKeys: managementRepo.listApiKeys,
+      createApiKey: managementRepo.createApiKey,
+      revokeApiKey: managementRepo.revokeApiKey,
+      listRoutingRules: managementRepo.listRoutingRules.bind(managementRepo),
+      replaceRoutingRules: managementRepo.replaceRoutingRules.bind(managementRepo),
+    },
+    usage: {
+      getSessionUserId,
+      isProjectOwner: usageRepo.isProjectOwner,
+      getSummary: usageRepo.getSummary,
+      getLogs: usageRepo.getLogs,
+    },
   });
+
+  app.log.info(
+    { activeProviders: Array.from(providers.keys()) },
+    "provider registry initialized",
+  );
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "shutting down server");
     await app.close();
+    await usageLogWorker.close();
+    await usageLogQueue.close();
     await prisma.$disconnect();
     redis.disconnect();
     process.exit(0);

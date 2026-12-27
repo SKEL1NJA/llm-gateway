@@ -4,14 +4,14 @@ const prisma = new PrismaClient();
 
 const DEFAULT_MODELS = [
   {
-    slug: "meta-llama/llama-3.3-70b-instruct:free",
+    slug: "nvidia/nemotron-3.5-super-vl:free",
     provider: "openrouter",
     inputCostPer1m: "0.000000",
     outputCostPer1m: "0.000000",
     isEnabled: true,
   },
   {
-    slug: "gemini-2.5-flash",
+    slug: "gemini-3.5-flash-lite",
     provider: "gemini",
     inputCostPer1m: "0.000000",
     outputCostPer1m: "0.000000",
@@ -22,6 +22,13 @@ const DEFAULT_MODELS = [
     provider: "groq",
     inputCostPer1m: "0.590000",
     outputCostPer1m: "0.790000",
+    isEnabled: true,
+  },
+  {
+    slug: "invalid/fallback-test:free",
+    provider: "openrouter",
+    inputCostPer1m: "0.000000",
+    outputCostPer1m: "0.000000",
     isEnabled: true,
   },
 ];

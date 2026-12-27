@@ -37,6 +37,28 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   async chatCompletion(
     request: ChatCompletionRequest,
   ): Promise<ChatCompletionResponse> {
+    const response = await this.sendRequest(request, false);
+    return (await response.json()) as ChatCompletionResponse;
+  }
+
+  async chatCompletionStream(
+    request: ChatCompletionRequest,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const response = await this.sendRequest(request, true);
+    if (!response.body) {
+      throw new AppError(
+        502,
+        "UPSTREAM_PROVIDER_ERROR",
+        `Provider ${this.name} returned an empty stream.`,
+      );
+    }
+    return response.body;
+  }
+
+  private async sendRequest(
+    request: ChatCompletionRequest,
+    stream: boolean,
+  ): Promise<Response> {
     if (
       this.allowedModelSuffix &&
       !request.model.endsWith(this.allowedModelSuffix)
@@ -65,7 +87,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         ...(request.max_tokens !== undefined
           ? { max_tokens: request.max_tokens }
           : {}),
-        stream: false,
+        stream,
       }),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
@@ -78,6 +100,6 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       );
     }
 
-    return (await response.json()) as ChatCompletionResponse;
+    return response;
   }
 }

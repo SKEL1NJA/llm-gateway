@@ -36,4 +36,7 @@ export interface ChatCompletionResponse {
 export interface LlmProvider {
   readonly name: string;
   chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResponse>;
+  chatCompletionStream?(
+    request: ChatCompletionRequest,
+  ): Promise<ReadableStream<Uint8Array>>;
 }

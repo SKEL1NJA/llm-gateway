@@ -21,6 +21,15 @@ export interface ApiKeyRecord {
   createdAt: Date;
 }
 
+export interface RoutingRuleRecord {
+  id: string;
+  projectId: string;
+  requestedModel: string;
+  targetModelId: string;
+  targetModelSlug: string;
+  priority: number;
+}
+
 export interface ManagementDeps {
   getSessionUserId: (authHeader: string | undefined) => Promise<string | null>;
   listProjects: (ownerId: string) => Promise<ProjectRecord[]>;
@@ -37,6 +46,12 @@ export interface ManagementDeps {
     monthlyBudgetUsd: string | null;
   }) => Promise<ApiKeyRecord>;
   revokeApiKey: (projectId: string, keyId: string) => Promise<boolean>;
+  listRoutingRules?: (projectId: string) => Promise<RoutingRuleRecord[]>;
+  replaceRoutingRules?: (
+    projectId: string,
+    requestedModel: string,
+    targetModelSlugs: string[],
+  ) => Promise<RoutingRuleRecord[]>;
 }
 
 const createProjectSchema = z.object({
@@ -47,6 +62,11 @@ const createKeySchema = z.object({
   name: z.string().min(1).max(120),
   rateLimitRpm: z.number().int().min(1).max(10_000).optional().default(60),
   monthlyBudgetUsd: z.string().regex(/^\d+(\.\d{1,6})?$/).nullable().optional(),
+});
+
+const putRoutingSchema = z.object({
+  requestedModel: z.string().min(1).max(120),
+  targetModels: z.array(z.string().min(1).max(120)).min(1),
 });
 
 export const managementRoutes: FastifyPluginAsync<{
@@ -146,6 +166,35 @@ export const managementRoutes: FastifyPluginAsync<{
         throw new AppError(404, "NOT_FOUND", "API key not found.");
       }
       return reply.code(204).send();
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId/routing",
+    async (request) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      const data = deps.listRoutingRules
+        ? await deps.listRoutingRules(request.params.projectId)
+        : [];
+      return { data };
+    },
+  );
+
+  app.put<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId/routing",
+    async (request) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      const body = putRoutingSchema.parse(request.body);
+      const data = deps.replaceRoutingRules
+        ? await deps.replaceRoutingRules(
+            request.params.projectId,
+            body.requestedModel,
+            body.targetModels,
+          )
+        : [];
+      return { data };
     },
   );
 };
