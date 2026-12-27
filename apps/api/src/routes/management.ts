@@ -1,0 +1,151 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { generateApiKey } from "../lib/api-key.js";
+import { AppError } from "../lib/errors.js";
+
+export interface ProjectRecord {
+  id: string;
+  ownerId: string;
+  name: string;
+  createdAt: Date;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  keyPrefix: string;
+  rateLimitRpm: number;
+  monthlyBudgetUsd: string | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface ManagementDeps {
+  getSessionUserId: (authHeader: string | undefined) => Promise<string | null>;
+  listProjects: (ownerId: string) => Promise<ProjectRecord[]>;
+  createProject: (ownerId: string, name: string) => Promise<ProjectRecord>;
+  findProject: (projectId: string) => Promise<ProjectRecord | null>;
+  deleteProject: (projectId: string) => Promise<void>;
+  listApiKeys: (projectId: string) => Promise<ApiKeyRecord[]>;
+  createApiKey: (input: {
+    projectId: string;
+    name: string;
+    keyPrefix: string;
+    keyHash: string;
+    rateLimitRpm: number;
+    monthlyBudgetUsd: string | null;
+  }) => Promise<ApiKeyRecord>;
+  revokeApiKey: (projectId: string, keyId: string) => Promise<boolean>;
+}
+
+const createProjectSchema = z.object({
+  name: z.string().min(1).max(120),
+});
+
+const createKeySchema = z.object({
+  name: z.string().min(1).max(120),
+  rateLimitRpm: z.number().int().min(1).max(10_000).optional().default(60),
+  monthlyBudgetUsd: z.string().regex(/^\d+(\.\d{1,6})?$/).nullable().optional(),
+});
+
+export const managementRoutes: FastifyPluginAsync<{
+  deps: ManagementDeps;
+}> = async (app, { deps }) => {
+  async function requireUser(authHeader: string | undefined): Promise<string> {
+    const userId = await deps.getSessionUserId(authHeader);
+    if (!userId) {
+      throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
+    }
+    return userId;
+  }
+
+  async function requireOwnedProject(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectRecord> {
+    const project = await deps.findProject(projectId);
+    if (!project) {
+      throw new AppError(404, "NOT_FOUND", "Project not found.");
+    }
+    if (project.ownerId !== userId) {
+      throw new AppError(403, "FORBIDDEN", "Access to this project is denied.");
+    }
+    return project;
+  }
+
+  app.get("/v1/projects", async (request) => {
+    const userId = await requireUser(request.headers.authorization);
+    const data = await deps.listProjects(userId);
+    return { data };
+  });
+
+  app.post("/v1/projects", async (request, reply) => {
+    const userId = await requireUser(request.headers.authorization);
+    const body = createProjectSchema.parse(request.body);
+    const project = await deps.createProject(userId, body.name);
+    return reply.code(201).send({ data: project });
+  });
+
+  app.delete<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId",
+    async (request, reply) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      await deps.deleteProject(request.params.projectId);
+      return reply.code(204).send();
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId/keys",
+    async (request) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      const data = await deps.listApiKeys(request.params.projectId);
+      return { data };
+    },
+  );
+
+  app.post<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId/keys",
+    async (request, reply) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      const body = createKeySchema.parse(request.body);
+      const generated = generateApiKey();
+
+      const record = await deps.createApiKey({
+        projectId: request.params.projectId,
+        name: body.name,
+        keyPrefix: generated.keyPrefix,
+        keyHash: generated.keyHash,
+        rateLimitRpm: body.rateLimitRpm,
+        monthlyBudgetUsd: body.monthlyBudgetUsd ?? null,
+      });
+
+      return reply.code(201).send({
+        data: {
+          ...record,
+          key: generated.rawKey,
+        },
+      });
+    },
+  );
+
+  app.delete<{ Params: { projectId: string; keyId: string } }>(
+    "/v1/projects/:projectId/keys/:keyId",
+    async (request, reply) => {
+      const userId = await requireUser(request.headers.authorization);
+      await requireOwnedProject(userId, request.params.projectId);
+      const revoked = await deps.revokeApiKey(
+        request.params.projectId,
+        request.params.keyId,
+      );
+      if (!revoked) {
+        throw new AppError(404, "NOT_FOUND", "API key not found.");
+      }
+      return reply.code(204).send();
+    },
+  );
+};

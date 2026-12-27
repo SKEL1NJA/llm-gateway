@@ -3,12 +3,17 @@ import Fastify from "fastify";
 import { registerErrorHandling } from "./plugins/error-handler.js";
 import { gatewayRoutes, type GatewayDeps } from "./routes/gateway.js";
 import { healthRoutes, type ReadinessChecks } from "./routes/health.js";
+import {
+  managementRoutes,
+  type ManagementDeps,
+} from "./routes/management.js";
 
 export interface BuildAppOptions {
   logLevel?: string;
   prettyLogs?: boolean;
   readiness?: ReadinessChecks;
   gateway?: GatewayDeps;
+  management?: ManagementDeps;
 }
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -40,6 +45,10 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   if (options.gateway) {
     await app.register(gatewayRoutes, { deps: options.gateway });
+  }
+
+  if (options.management) {
+    await app.register(managementRoutes, { deps: options.management });
   }
 
   return app;
