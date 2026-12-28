@@ -167,8 +167,10 @@ CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers a
 ### Routing / Fallback Rules
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `GET` | `/v1/catalog/models` | List enabled gateway models (`slug`, `provider`, `inputCostPer1m`, `outputCostPer1m`) for dashboard selectors |
 | `GET` | `/v1/projects/:projectId/routing` | List fallback chains for the project |
-| `PUT` | `/v1/projects/:projectId/routing` | Replace fallback chain for a `requestedModel` |
+| `PUT` | `/v1/projects/:projectId/routing` | Replace fallback chain for a `requestedModel` (`targetModels` must be unique) |
+| `DELETE` | `/v1/projects/:projectId/routing?requestedModel=...` | Remove fallback chain for a `requestedModel` (`204`) |
 
 ---
 

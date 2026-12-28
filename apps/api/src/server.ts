@@ -87,6 +87,8 @@ async function start() {
       revokeApiKey: managementRepo.revokeApiKey,
       listRoutingRules: managementRepo.listRoutingRules.bind(managementRepo),
       replaceRoutingRules: managementRepo.replaceRoutingRules.bind(managementRepo),
+      deleteRoutingRules: managementRepo.deleteRoutingRules,
+      listCatalogModels: managementRepo.listCatalogModels,
     },
     usage: {
       getSessionUserId,

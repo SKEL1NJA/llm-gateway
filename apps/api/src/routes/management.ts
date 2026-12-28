@@ -32,6 +32,14 @@ export interface RoutingRuleRecord {
   priority: number;
 }
 
+export interface CatalogModelRecord {
+  id: string;
+  slug: string;
+  provider: string;
+  inputCostPer1m: string;
+  outputCostPer1m: string;
+}
+
 export interface ManagementDeps {
   getSessionUserId: (sessionToken: string | undefined) => Promise<string | null>;
   listProjects: (ownerId: string) => Promise<ProjectRecord[]>;
@@ -55,6 +63,8 @@ export interface ManagementDeps {
     requestedModel: string,
     targetModelSlugs: string[],
   ) => Promise<RoutingRuleRecord[]>;
+  deleteRoutingRules?: (projectId: string, requestedModel: string) => Promise<boolean>;
+  listCatalogModels?: () => Promise<CatalogModelRecord[]>;
 }
 
 const createProjectSchema = z.object({
@@ -72,8 +82,17 @@ const createKeySchema = z.object({
 });
 
 const putRoutingSchema = z.object({
-  requestedModel: z.string().min(1).max(120),
-  targetModels: z.array(z.string().min(1).max(120)).min(1),
+  requestedModel: z.string().trim().min(1).max(120),
+  targetModels: z
+    .array(z.string().trim().min(1).max(120))
+    .min(1)
+    .refine((items) => new Set(items).size === items.length, {
+      message: "Fallback target models must be unique.",
+    }),
+});
+
+const deleteRoutingQuerySchema = z.object({
+  requestedModel: z.string().trim().min(1).max(120),
 });
 
 export const managementRoutes: FastifyPluginAsync<{
@@ -100,6 +119,12 @@ export const managementRoutes: FastifyPluginAsync<{
     }
     return project;
   }
+
+  app.get("/v1/catalog/models", async (request) => {
+    await requireUser(request.cookies[SESSION_COOKIE]);
+    const data = deps.listCatalogModels ? await deps.listCatalogModels() : [];
+    return { data };
+  });
 
   app.get("/v1/projects", async (request) => {
     const userId = await requireUser(request.cookies[SESSION_COOKIE]);
@@ -224,6 +249,22 @@ export const managementRoutes: FastifyPluginAsync<{
           )
         : [];
       return { data };
+    },
+  );
+
+  app.delete<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId/routing",
+    async (request, reply) => {
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
+      await requireOwnedProject(userId, request.params.projectId);
+      const query = deleteRoutingQuerySchema.parse(request.query);
+      const deleted = deps.deleteRoutingRules
+        ? await deps.deleteRoutingRules(request.params.projectId, query.requestedModel)
+        : false;
+      if (!deleted) {
+        throw new AppError(404, "NOT_FOUND", "Routing rule not found.");
+      }
+      return reply.code(204).send();
     },
   );
 };

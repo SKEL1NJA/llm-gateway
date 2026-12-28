@@ -5,11 +5,13 @@ import type {
   ApiKeyRecord,
   ManagementDeps,
   ProjectRecord,
+  RoutingRuleRecord,
 } from "../src/routes/management.js";
 
 function createTestManagementDeps(): ManagementDeps {
   const projects = new Map<string, ProjectRecord>();
   const keys = new Map<string, ApiKeyRecord>();
+  let routing: RoutingRuleRecord[] = [];
   let seq = 0;
 
   return {
@@ -63,6 +65,47 @@ function createTestManagementDeps(): ManagementDeps {
       }
       record.revokedAt = new Date();
       return true;
+    },
+    listCatalogModels: async () => [
+      {
+        id: "m_1",
+        slug: "llama-3.3-70b-versatile",
+        provider: "groq",
+        inputCostPer1m: "0.590000",
+        outputCostPer1m: "0.790000",
+      },
+      {
+        id: "m_2",
+        slug: "gemini-3.5-flash-lite",
+        provider: "gemini",
+        inputCostPer1m: "0.000000",
+        outputCostPer1m: "0.000000",
+      },
+    ],
+    listRoutingRules: async (projectId) =>
+      routing.filter((rule) => rule.projectId === projectId),
+    replaceRoutingRules: async (projectId, requestedModel, targetSlugs) => {
+      routing = routing.filter(
+        (rule) => !(rule.projectId === projectId && rule.requestedModel === requestedModel),
+      );
+      targetSlugs.forEach((slug, index) => {
+        routing.push({
+          id: `rule_${++seq}`,
+          projectId,
+          requestedModel,
+          targetModelId: `model_${slug}`,
+          targetModelSlug: slug,
+          priority: index + 1,
+        });
+      });
+      return routing.filter((rule) => rule.projectId === projectId);
+    },
+    deleteRoutingRules: async (projectId, requestedModel) => {
+      const before = routing.length;
+      routing = routing.filter(
+        (rule) => !(rule.projectId === projectId && rule.requestedModel === requestedModel),
+      );
+      return routing.length < before;
     },
   };
 }
@@ -186,5 +229,71 @@ describe("management routes", () => {
       cookies,
     });
     expect(afterDelete.statusCode).toBe(404);
+  });
+
+  it("lists catalog models and saves, rejects duplicates, and deletes fallback routing chains", async () => {
+    app = await buildApp({
+      logLevel: "silent",
+      management: createTestManagementDeps(),
+    });
+    const cookies = { lgw_session: "user_1", lgw_csrf: "csrf_test" };
+    const headers = { "x-csrf-token": "csrf_test" };
+
+    const catalog = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/models",
+      cookies,
+    });
+    expect(catalog.statusCode).toBe(200);
+    expect(catalog.json().data).toHaveLength(2);
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/projects",
+      cookies,
+      headers,
+      payload: { name: "routing-project" },
+    });
+    const projectId = created.json().data.id as string;
+
+    const duplicate = await app.inject({
+      method: "PUT",
+      url: `/v1/projects/${projectId}/routing`,
+      cookies,
+      headers,
+      payload: {
+        requestedModel: "default",
+        targetModels: ["llama-3.3-70b-versatile", "llama-3.3-70b-versatile"],
+      },
+    });
+    expect(duplicate.statusCode).toBe(400);
+
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/v1/projects/${projectId}/routing`,
+      cookies,
+      headers,
+      payload: {
+        requestedModel: "default",
+        targetModels: ["llama-3.3-70b-versatile", "gemini-3.5-flash-lite"],
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().data).toHaveLength(2);
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/v1/projects/${projectId}/routing?requestedModel=default`,
+      cookies,
+      headers,
+    });
+    expect(deleted.statusCode).toBe(204);
+
+    const afterDelete = await app.inject({
+      method: "GET",
+      url: `/v1/projects/${projectId}/routing`,
+      cookies,
+    });
+    expect(afterDelete.json().data).toEqual([]);
   });
 });
