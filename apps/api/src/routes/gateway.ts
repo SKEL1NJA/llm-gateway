@@ -126,7 +126,10 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
     }
 
     const body = chatCompletionBodySchema.parse(request.body);
-    const cacheKey = buildCacheKey(body);
+    const cacheKey = buildCacheKey({
+      projectId: apiKey.projectId,
+      ...body,
+    });
 
     if (!body.stream) {
       const cached = await getCachedResponse<ChatCompletionResponse>(

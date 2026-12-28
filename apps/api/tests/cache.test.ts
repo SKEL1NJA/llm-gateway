@@ -21,11 +21,13 @@ function createFakeCacheStore(): CacheStore {
 describe("cache service", () => {
   it("builds deterministic cache keys for identical inputs", () => {
     const keyA = buildCacheKey({
+      projectId: "proj_1",
       model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hello" }],
       temperature: 0.2,
     });
     const keyB = buildCacheKey({
+      projectId: "proj_1",
       model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hello" }],
       temperature: 0.2,
@@ -35,13 +37,30 @@ describe("cache service", () => {
     expect(keyA).toMatch(/^cache:llm:[a-f0-9]{64}$/);
   });
 
+  it("produces different keys across different projects", () => {
+    const keyA = buildCacheKey({
+      projectId: "proj_1",
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: "Hello" }],
+    });
+    const keyB = buildCacheKey({
+      projectId: "proj_2",
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: "Hello" }],
+    });
+
+    expect(keyA).not.toBe(keyB);
+  });
+
   it("produces different keys when parameters change", () => {
     const keyA = buildCacheKey({
+      projectId: "proj_1",
       model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hello" }],
       temperature: 0.2,
     });
     const keyB = buildCacheKey({
+      projectId: "proj_1",
       model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hello" }],
       temperature: 0.9,
@@ -53,6 +72,7 @@ describe("cache service", () => {
   it("returns null on miss and deserializes on hit", async () => {
     const store = createFakeCacheStore();
     const key = buildCacheKey({
+      projectId: "proj_1",
       model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hi" }],
     });

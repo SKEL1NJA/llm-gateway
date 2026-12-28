@@ -106,5 +106,5 @@ llm-gateway/
 
 - **Async usage logging:** After finishing a request (or stream), the API pushes a small job to BullMQ in Redis. A worker inserts the row into PostgreSQL. That way a slow database write never delays a user's LLM answer.
 - **Hashed API keys:** We never store raw gateway API keys in the database—only a SHA-256 hash and a short visible prefix (like `lgw_live_a1b2`) so the user can recognize which key is which.
-- **Consistent streaming and caching:** Non-streaming requests can be cached in Redis using a hash of the model, messages, and key parameters. Streaming requests bypass the cache and stream SSE chunks directly to the client while counting tokens for logging.
+- **Consistent streaming and caching:** Non-streaming requests can be cached in Redis per project using a hash of the project ID, model, messages, and generation parameters. Streaming requests bypass the cache and stream SSE chunks directly to the client while counting tokens for logging.
 - **Free local development:** Everything runs free on Windows using Docker Compose (PostgreSQL + Redis), free-tier LLM provider keys or local Ollama, and free GitHub Actions.

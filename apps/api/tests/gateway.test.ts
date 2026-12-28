@@ -5,6 +5,7 @@ import type { ChatCompletionResponse, LlmProvider } from "../src/providers/types
 import type { GatewayDeps, GatewayModel } from "../src/routes/gateway.js";
 
 const RAW_KEY = "lgw_live_test_key_123";
+const OTHER_PROJECT_RAW_KEY = "lgw_live_other_proj_456";
 const TEST_MODEL: GatewayModel = {
   id: "model_1",
   slug: "meta-llama/llama-3.3-70b-instruct:free",
@@ -46,10 +47,15 @@ function createTestDeps(rateLimitRpm = 60): {
     enqueueUsageLog,
     chatCompletion,
     deps: {
-      findApiKeyByHash: async (keyHash) =>
-        keyHash === hashApiKey(RAW_KEY)
-          ? { id: "key_1", projectId: "proj_1", rateLimitRpm, revokedAt: null }
-          : null,
+      findApiKeyByHash: async (keyHash) => {
+        if (keyHash === hashApiKey(RAW_KEY)) {
+          return { id: "key_1", projectId: "proj_1", rateLimitRpm, revokedAt: null };
+        }
+        if (keyHash === hashApiKey(OTHER_PROJECT_RAW_KEY)) {
+          return { id: "key_2", projectId: "proj_2", rateLimitRpm, revokedAt: null };
+        }
+        return null;
+      },
       listEnabledModels: async () => [TEST_MODEL],
       resolveRoutingTargets: async () => [TEST_MODEL],
       providers: new Map([["openrouter", provider]]),
@@ -146,6 +152,35 @@ describe("gateway routes", () => {
     expect(second.headers["x-cache"]).toBe("HIT");
     expect(chatCompletion).toHaveBeenCalledTimes(1);
     expect(enqueueUsageLog).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not share cached responses across different projects", async () => {
+    const { deps, chatCompletion } = createTestDeps();
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const payload = {
+      model: TEST_MODEL.slug,
+      messages: [{ role: "user", content: "Shared prompt?" }],
+    };
+
+    const first = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload,
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers["x-cache"]).toBe("MISS");
+
+    const secondOtherProject = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${OTHER_PROJECT_RAW_KEY}` },
+      payload,
+    });
+    expect(secondOtherProject.statusCode).toBe(200);
+    expect(secondOtherProject.headers["x-cache"]).toBe("MISS");
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
   });
 
   it("returns 429 when rate limit is exceeded", async () => {
