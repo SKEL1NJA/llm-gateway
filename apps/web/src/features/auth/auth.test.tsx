@@ -92,6 +92,7 @@ describe("auth screens", () => {
       .mockResolvedValueOnce(
         jsonResponse({ data: { id: "user_1", email: "dev@example.com" } }, 200),
       )
+      .mockResolvedValueOnce(jsonResponse({ data: [] }, 200))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const user = userEvent.setup();
 
@@ -110,8 +111,8 @@ describe("auth screens", () => {
       expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     });
 
-    const logoutCall = fetchSpy.mock.calls[2];
-    expect(logoutCall?.[0]).toBe("/v1/auth/logout");
+    const logoutCall = fetchSpy.mock.calls.find((call) => call[0] === "/v1/auth/logout");
+    expect(logoutCall).toBeDefined();
     expect((logoutCall?.[1] as RequestInit)?.headers).toMatchObject({
       "X-CSRF-Token": "csrf_token_123",
     });
@@ -124,7 +125,8 @@ describe("auth screens", () => {
       )
       .mockResolvedValueOnce(
         jsonResponse({ data: { id: "user_2", email: "new@example.com" } }, 201),
-      );
+      )
+      .mockResolvedValueOnce(jsonResponse({ data: [] }, 200));
     const user = userEvent.setup();
 
     renderAt("/register");

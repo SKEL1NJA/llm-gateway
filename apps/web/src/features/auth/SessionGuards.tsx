@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
-import { Navigate, Outlet } from "react-router";
+import { Link, Navigate, Outlet } from "react-router";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser, useLogout } from "./hooks";
-import type { User } from "./api";
 
 function SessionLoadingScreen() {
   return (
@@ -68,23 +67,39 @@ export function GuestOnly() {
   return <Outlet />;
 }
 
-export function DashboardShell({ user }: { user: User }) {
+export function DashboardShell() {
+  const { data: user } = useCurrentUser();
   const logoutMutation = useLogout();
+
+  if (!user) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-neutral-50">
       <header className="border-b border-neutral-200 bg-white">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <span aria-hidden="true" className="size-4 rounded bg-accent" />
-            <span className="text-sm font-semibold tracking-tight text-neutral-900">
-              LLM Gateway
-            </span>
+          <div className="flex items-center gap-6">
+            <Link to="/projects" className="flex items-center gap-2.5">
+              <span aria-hidden="true" className="size-4 rounded bg-accent" />
+              <span className="text-sm font-semibold tracking-tight text-neutral-900">
+                LLM Gateway
+              </span>
+            </Link>
+            <nav aria-label="Workspace" className="flex items-center gap-4 text-sm">
+              <Link
+                to="/projects"
+                className="font-medium text-neutral-700 hover:text-neutral-900"
+              >
+                Projects
+              </Link>
+            </nav>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-neutral-600">{user.email}</span>
             <Button
               variant="secondary"
+              size="sm"
               loading={logoutMutation.isPending}
               onClick={() => logoutMutation.mutate()}
             >
@@ -94,15 +109,7 @@ export function DashboardShell({ user }: { user: User }) {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-6 py-8">
-        <div className="rounded-lg border border-neutral-200 bg-white p-6">
-          <h1 className="text-base font-semibold tracking-tight text-neutral-900">
-            Projects
-          </h1>
-          <p className="mt-1 text-sm text-neutral-600">
-            Signed in as <span className="font-mono text-xs text-neutral-800">{user.email}</span>.
-            Project management comes in the next step.
-          </p>
-        </div>
+        <Outlet />
       </main>
     </div>
   );

@@ -3,7 +3,11 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RegisterPage } from "@/features/auth/RegisterPage";
 import { DashboardShell, GuestOnly, RequireAuth } from "@/features/auth/SessionGuards";
-import { useCurrentUser } from "@/features/auth/hooks";
+import {
+  ProjectLayout,
+  ProjectSectionPlaceholder,
+} from "@/features/projects/ProjectLayout";
+import { ProjectsPage } from "@/features/projects/ProjectsPage";
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -13,14 +17,6 @@ const defaultQueryClient = new QueryClient({
   },
 });
 
-function AuthenticatedHome() {
-  const { data: user } = useCurrentUser();
-  if (!user) {
-    return null;
-  }
-  return <DashboardShell user={user} />;
-}
-
 export function AppRoutes() {
   return (
     <Routes>
@@ -29,7 +25,25 @@ export function AppRoutes() {
         <Route path="/register" element={<RegisterPage />} />
       </Route>
       <Route element={<RequireAuth />}>
-        <Route path="/" element={<AuthenticatedHome />} />
+        <Route element={<DashboardShell />}>
+          <Route path="/" element={<Navigate to="/projects" replace />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/projects/:projectId" element={<ProjectLayout />}>
+            <Route index element={<Navigate to="keys" replace />} />
+            <Route
+              path="keys"
+              element={<ProjectSectionPlaceholder title="API Keys" />}
+            />
+            <Route
+              path="routing"
+              element={<ProjectSectionPlaceholder title="Routing & Fallback" />}
+            />
+            <Route
+              path="usage"
+              element={<ProjectSectionPlaceholder title="Usage & Logs" />}
+            />
+          </Route>
+        </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
