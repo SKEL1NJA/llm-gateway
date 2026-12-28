@@ -9,6 +9,7 @@ import {
   ProjectSectionPlaceholder,
 } from "@/features/projects/ProjectLayout";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
+import { RoutingPage } from "@/features/routing/RoutingPage";
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -32,10 +33,7 @@ export function AppRoutes() {
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<Navigate to="keys" replace />} />
             <Route path="keys" element={<ApiKeysPage />} />
-            <Route
-              path="routing"
-              element={<ProjectSectionPlaceholder title="Routing & Fallback" />}
-            />
+            <Route path="routing" element={<RoutingPage />} />
             <Route
               path="usage"
               element={<ProjectSectionPlaceholder title="Usage & Logs" />}
