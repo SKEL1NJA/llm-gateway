@@ -4,12 +4,10 @@ import { LoginPage } from "@/features/auth/LoginPage";
 import { RegisterPage } from "@/features/auth/RegisterPage";
 import { DashboardShell, GuestOnly, RequireAuth } from "@/features/auth/SessionGuards";
 import { ApiKeysPage } from "@/features/keys/ApiKeysPage";
-import {
-  ProjectLayout,
-  ProjectSectionPlaceholder,
-} from "@/features/projects/ProjectLayout";
+import { ProjectLayout } from "@/features/projects/ProjectLayout";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { RoutingPage } from "@/features/routing/RoutingPage";
+import { UsagePage } from "@/features/usage/UsagePage";
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -34,10 +32,7 @@ export function AppRoutes() {
             <Route index element={<Navigate to="keys" replace />} />
             <Route path="keys" element={<ApiKeysPage />} />
             <Route path="routing" element={<RoutingPage />} />
-            <Route
-              path="usage"
-              element={<ProjectSectionPlaceholder title="Usage & Logs" />}
-            />
+            <Route path="usage" element={<UsagePage />} />
           </Route>
         </Route>
       </Route>

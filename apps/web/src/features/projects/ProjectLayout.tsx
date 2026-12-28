@@ -86,14 +86,3 @@ export function ProjectLayout() {
     </div>
   );
 }
-
-export function ProjectSectionPlaceholder({ title }: { title: string }) {
-  return (
-    <div className="rounded-lg border border-neutral-200 bg-white p-6">
-      <h2 className="text-sm font-semibold text-neutral-900">{title}</h2>
-      <p className="mt-1 text-sm text-neutral-600">
-        This section will be built in an upcoming screen.
-      </p>
-    </div>
-  );
-}
