@@ -28,6 +28,15 @@ function createTestManagementDeps(): ManagementDeps {
       return record;
     },
     findProject: async (id) => projects.get(id) ?? null,
+    updateProject: async (id, name) => {
+      const existing = projects.get(id);
+      if (!existing) {
+        throw new Error("missing project");
+      }
+      const updated = { ...existing, name };
+      projects.set(id, updated);
+      return updated;
+    },
     deleteProject: async (id) => {
       projects.delete(id);
     },
@@ -124,5 +133,58 @@ describe("management routes", () => {
       headers,
     });
     expect(revoked.statusCode).toBe(204);
+  });
+
+  it("gets, renames, and deletes an owned project while blocking non-owners", async () => {
+    app = await buildApp({
+      logLevel: "silent",
+      management: createTestManagementDeps(),
+    });
+    const cookies = { lgw_session: "user_1", lgw_csrf: "csrf_test" };
+    const headers = { "x-csrf-token": "csrf_test" };
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/projects",
+      cookies,
+      headers,
+      payload: { name: "  Initial Name  " },
+    });
+    expect(created.statusCode).toBe(201);
+    const projectId = created.json().data.id as string;
+    expect(created.json().data.name).toBe("Initial Name");
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/v1/projects/${projectId}`,
+      cookies,
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json().data.name).toBe("Initial Name");
+
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/v1/projects/${projectId}`,
+      cookies,
+      headers,
+      payload: { name: "Production Gateway" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().data.name).toBe("Production Gateway");
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/v1/projects/${projectId}`,
+      cookies,
+      headers,
+    });
+    expect(deleted.statusCode).toBe(204);
+
+    const afterDelete = await app.inject({
+      method: "GET",
+      url: `/v1/projects/${projectId}`,
+      cookies,
+    });
+    expect(afterDelete.statusCode).toBe(404);
   });
 });

@@ -51,8 +51,19 @@ export function createManagementRepository(prisma: PrismaClient) {
       });
     },
 
+    async updateProject(projectId: string, name: string): Promise<ProjectRecord> {
+      return prisma.project.update({
+        where: { id: projectId },
+        data: { name },
+        select: { id: true, ownerId: true, name: true, createdAt: true },
+      });
+    },
+
     async deleteProject(projectId: string): Promise<void> {
-      await prisma.project.delete({ where: { id: projectId } });
+      await prisma.$transaction([
+        prisma.requestLog.deleteMany({ where: { projectId } }),
+        prisma.project.delete({ where: { id: projectId } }),
+      ]);
     },
 
     async listApiKeys(projectId: string): Promise<ApiKeyRecord[]> {

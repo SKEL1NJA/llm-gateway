@@ -36,6 +36,7 @@ export interface ManagementDeps {
   listProjects: (ownerId: string) => Promise<ProjectRecord[]>;
   createProject: (ownerId: string, name: string) => Promise<ProjectRecord>;
   findProject: (projectId: string) => Promise<ProjectRecord | null>;
+  updateProject?: (projectId: string, name: string) => Promise<ProjectRecord>;
   deleteProject: (projectId: string) => Promise<void>;
   listApiKeys: (projectId: string) => Promise<ApiKeyRecord[]>;
   createApiKey: (input: {
@@ -56,7 +57,11 @@ export interface ManagementDeps {
 }
 
 const createProjectSchema = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
+});
+
+const updateProjectSchema = z.object({
+  name: z.string().trim().min(1).max(120),
 });
 
 const createKeySchema = z.object({
@@ -107,6 +112,28 @@ export const managementRoutes: FastifyPluginAsync<{
     const project = await deps.createProject(userId, body.name);
     return reply.code(201).send({ data: project });
   });
+
+  app.get<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId",
+    async (request) => {
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
+      const project = await requireOwnedProject(userId, request.params.projectId);
+      return { data: project };
+    },
+  );
+
+  app.patch<{ Params: { projectId: string } }>(
+    "/v1/projects/:projectId",
+    async (request) => {
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
+      const existing = await requireOwnedProject(userId, request.params.projectId);
+      const body = updateProjectSchema.parse(request.body);
+      const project = deps.updateProject
+        ? await deps.updateProject(request.params.projectId, body.name)
+        : { ...existing, name: body.name };
+      return { data: project };
+    },
+  );
 
   app.delete<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId",
