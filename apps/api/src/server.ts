@@ -2,7 +2,7 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { createRedisClient } from "./lib/redis.js";
-import { verifySessionToken } from "./lib/session.js";
+import { createRedisSessionStore } from "./lib/session-store.js";
 import { createProviderRegistry } from "./providers/registry.js";
 import {
   createUsageLogQueue,
@@ -28,8 +28,9 @@ async function start() {
   const managementRepo = createManagementRepository(prisma);
   const usageRepo = createUsageRepository(prisma);
 
+  const sessionStore = createRedisSessionStore(redis);
   const getSessionUserId = async (sessionToken: string | undefined) =>
-    sessionToken ? verifySessionToken(sessionToken, env.SESSION_SECRET) : null;
+    sessionStore.resolve(sessionToken);
 
   const app = await buildApp({
     logLevel: env.LOG_LEVEL,
@@ -45,7 +46,7 @@ async function start() {
       },
     },
     auth: {
-      sessionSecret: env.SESSION_SECRET,
+      sessionStore,
       findUserByEmail: managementRepo.findUserByEmail,
       findUserById: managementRepo.findUserById,
       createUser: managementRepo.createUser,

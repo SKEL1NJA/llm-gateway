@@ -1,15 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { signSessionToken, verifySessionToken } from "../src/lib/session.js";
+import { createRedisSessionStore } from "../src/lib/session-store.js";
 import type { AuthDeps, AuthUser } from "../src/routes/auth.js";
-
-const SECRET = "test-session-secret-123";
+import { createFakeRedis } from "./helpers/fake-redis.js";
 
 function createTestAuthDeps(): AuthDeps {
   const users = new Map<string, AuthUser>();
   let seq = 0;
   return {
-    sessionSecret: SECRET,
+    sessionStore: createRedisSessionStore(createFakeRedis().client),
     findUserByEmail: async (email) =>
       Array.from(users.values()).find((u) => u.email === email) ?? null,
     findUserById: async (id) => {
@@ -25,16 +24,6 @@ function createTestAuthDeps(): AuthDeps {
 }
 
 const credentials = { email: "dev@example.com", password: "correct-horse-battery" };
-
-describe("session tokens", () => {
-  it("rejects tokens older than the session lifetime", () => {
-    const token = signSessionToken("user_1", SECRET);
-    const eightDaysLater = Date.now() + 8 * 24 * 60 * 60 * 1000;
-
-    expect(verifySessionToken(token, SECRET)).toBe("user_1");
-    expect(verifySessionToken(token, SECRET, eightDaysLater)).toBeNull();
-  });
-});
 
 describe("auth routes", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | undefined;
@@ -147,6 +136,9 @@ describe("auth routes", () => {
     });
 
     expect(response.statusCode).toBe(204);
+    const afterLogout = await app.inject({ method: "GET", url: "/v1/auth/me", cookies });
+    expect(afterLogout.statusCode).toBe(401);
+
     for (const name of ["lgw_session", "lgw_csrf"]) {
       const cleared = response.cookies.find((c) => c.name === name);
       expect(cleared?.value).toBe("");

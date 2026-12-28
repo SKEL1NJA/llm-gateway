@@ -137,7 +137,7 @@ Auth uses an `httpOnly` session cookie (so browser JavaScript cannot steal the t
 | `GET` | `/v1/auth/me` | Return current user |
 
 Cookies set on register/login (7-day lifetime, `SameSite=Lax`, `Path=/`, `Secure` in production):
-- `lgw_session` — signed session token, `httpOnly`
+- `lgw_session` — random opaque session ID, `httpOnly`. The server keeps only its SHA-256 hash in Redis (`session:<hash>`, 7-day TTL), so `POST /v1/auth/logout` revokes it immediately
 - `lgw_csrf` — random CSRF token, readable by the dashboard
 
 CSRF protection (double-submit cookie): any `POST`, `PUT`, `PATCH` or `DELETE` sent with an `lgw_session` cookie must include an `X-CSRF-Token` header equal to the `lgw_csrf` cookie, otherwise the API returns `403 FORBIDDEN`.

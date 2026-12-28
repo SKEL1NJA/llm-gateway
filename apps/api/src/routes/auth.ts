@@ -2,7 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
 import { hashPassword, verifyPassword } from "../lib/password.js";
-import { signSessionToken, verifySessionToken } from "../lib/session.js";
+import type { SessionStore } from "../lib/session-store.js";
 import {
   CSRF_COOKIE,
   SESSION_COOKIE,
@@ -18,7 +18,7 @@ export interface AuthUser {
 }
 
 export interface AuthDeps {
-  sessionSecret: string;
+  sessionStore: SessionStore;
   findUserByEmail: (email: string) => Promise<AuthUser | null>;
   findUserById: (id: string) => Promise<{ id: string; email: string } | null>;
   createUser: (email: string, passwordHash: string) => Promise<{ id: string; email: string }>;
@@ -38,10 +38,10 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
   app,
   { deps, secureCookies },
 ) => {
-  function startSession(reply: FastifyReply, userId: string) {
+  async function startSession(reply: FastifyReply, userId: string) {
     reply.setCookie(
       SESSION_COOKIE,
-      signSessionToken(userId, deps.sessionSecret),
+      await deps.sessionStore.create(userId),
       sessionCookieOptions(secureCookies),
     );
     reply.setCookie(CSRF_COOKIE, generateCsrfToken(), csrfCookieOptions(secureCookies));
@@ -54,7 +54,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
     }
 
     const user = await deps.createUser(body.email, hashPassword(body.password));
-    startSession(reply, user.id);
+    await startSession(reply, user.id);
 
     return reply.code(201).send({ data: { id: user.id, email: user.email } });
   });
@@ -67,12 +67,13 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
       throw new AppError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
 
-    startSession(reply, user.id);
+    await startSession(reply, user.id);
 
     return { data: { id: user.id, email: user.email } };
   });
 
-  app.post("/v1/auth/logout", async (_request, reply) => {
+  app.post("/v1/auth/logout", async (request, reply) => {
+    await deps.sessionStore.revoke(request.cookies[SESSION_COOKIE]);
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     reply.clearCookie(CSRF_COOKIE, { path: "/" });
     return reply.code(204).send();
@@ -80,7 +81,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
 
   app.get("/v1/auth/me", async (request) => {
     const token = request.cookies[SESSION_COOKIE];
-    const userId = token ? verifySessionToken(token, deps.sessionSecret) : null;
+    const userId = await deps.sessionStore.resolve(token);
     if (!userId) {
       throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
     }
