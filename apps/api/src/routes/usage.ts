@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
+import { SESSION_COOKIE } from "../lib/session-cookie.js";
 
 export interface UsageSummary {
   totalRequests: number;
@@ -26,7 +27,7 @@ export interface UsageLogEntry {
 }
 
 export interface UsageDeps {
-  getSessionUserId: (authHeader: string | undefined) => Promise<string | null>;
+  getSessionUserId: (sessionToken: string | undefined) => Promise<string | null>;
   isProjectOwner: (userId: string, projectId: string) => Promise<boolean>;
   getSummary: (filter: {
     projectId: string;
@@ -59,10 +60,10 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
   { deps },
 ) => {
   async function authorize(
-    authHeader: string | undefined,
+    sessionToken: string | undefined,
     projectId: string,
   ): Promise<void> {
-    const userId = await deps.getSessionUserId(authHeader);
+    const userId = await deps.getSessionUserId(sessionToken);
     if (!userId) {
       throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
     }
@@ -74,7 +75,7 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
 
   app.get("/v1/usage/summary", async (request) => {
     const query = summaryQuerySchema.parse(request.query);
-    await authorize(request.headers.authorization, query.projectId);
+    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
 
     const to = query.to ? new Date(query.to) : new Date();
     const from = query.from
@@ -93,7 +94,7 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
 
   app.get("/v1/usage/logs", async (request) => {
     const query = logsQuerySchema.parse(request.query);
-    await authorize(request.headers.authorization, query.projectId);
+    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
 
     return deps.getLogs({
       projectId: query.projectId,

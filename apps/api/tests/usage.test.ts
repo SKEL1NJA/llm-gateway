@@ -4,8 +4,8 @@ import type { UsageDeps } from "../src/routes/usage.js";
 
 function createTestUsageDeps(): UsageDeps {
   return {
-    getSessionUserId: async (authHeader) =>
-      authHeader === "Bearer user_1" ? "user_1" : null,
+    getSessionUserId: async (sessionToken) =>
+      sessionToken === "user_1" ? "user_1" : null,
     isProjectOwner: async (userId, projectId) =>
       userId === "user_1" && projectId === "proj_1",
     getSummary: async () => ({
@@ -64,7 +64,7 @@ describe("usage routes", () => {
     const response = await app.inject({
       method: "GET",
       url: "/v1/usage/summary?projectId=other_project",
-      headers: { authorization: "Bearer user_1" },
+      cookies: { lgw_session: "user_1" },
     });
 
     expect(response.statusCode).toBe(403);
@@ -72,12 +72,12 @@ describe("usage routes", () => {
 
   it("returns usage summary and paginated logs for owned projects", async () => {
     app = await buildApp({ logLevel: "silent", usage: createTestUsageDeps() });
-    const headers = { authorization: "Bearer user_1" };
+    const cookies = { lgw_session: "user_1" };
 
     const summary = await app.inject({
       method: "GET",
       url: "/v1/usage/summary?projectId=proj_1",
-      headers,
+      cookies,
     });
     expect(summary.statusCode).toBe(200);
     expect(summary.json().data.totalRequests).toBe(42);
@@ -85,7 +85,7 @@ describe("usage routes", () => {
     const logs = await app.inject({
       method: "GET",
       url: "/v1/usage/logs?projectId=proj_1&limit=10",
-      headers,
+      cookies,
     });
     expect(logs.statusCode).toBe(200);
     expect(logs.json().data).toHaveLength(1);

@@ -13,8 +13,8 @@ function createTestManagementDeps(): ManagementDeps {
   let seq = 0;
 
   return {
-    getSessionUserId: async (authHeader) =>
-      authHeader === "Bearer user_1" ? "user_1" : null,
+    getSessionUserId: async (sessionToken) =>
+      sessionToken === "user_1" ? "user_1" : null,
     listProjects: async (ownerId) =>
       Array.from(projects.values()).filter((p) => p.ownerId === ownerId),
     createProject: async (ownerId, name) => {
@@ -83,12 +83,12 @@ describe("management routes", () => {
       logLevel: "silent",
       management: createTestManagementDeps(),
     });
-    const headers = { authorization: "Bearer user_1" };
+    const cookies = { lgw_session: "user_1" };
 
     const createdProject = await app.inject({
       method: "POST",
       url: "/v1/projects",
-      headers,
+      cookies,
       payload: { name: "demo-app" },
     });
     expect(createdProject.statusCode).toBe(201);
@@ -97,7 +97,7 @@ describe("management routes", () => {
     const createdKey = await app.inject({
       method: "POST",
       url: `/v1/projects/${projectId}/keys`,
-      headers,
+      cookies,
       payload: { name: "local-dev", rateLimitRpm: 30 },
     });
     expect(createdKey.statusCode).toBe(201);
@@ -107,7 +107,7 @@ describe("management routes", () => {
     const listed = await app.inject({
       method: "GET",
       url: `/v1/projects/${projectId}/keys`,
-      headers,
+      cookies,
     });
     expect(listed.statusCode).toBe(200);
     expect(listed.json().data[0].key).toBeUndefined();
@@ -116,7 +116,7 @@ describe("management routes", () => {
     const revoked = await app.inject({
       method: "DELETE",
       url: `/v1/projects/${projectId}/keys/${keyId}`,
-      headers,
+      cookies,
     });
     expect(revoked.statusCode).toBe(204);
   });

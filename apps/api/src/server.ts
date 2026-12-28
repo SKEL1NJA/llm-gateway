@@ -2,7 +2,7 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { createRedisClient } from "./lib/redis.js";
-import { extractBearerToken, verifySessionToken } from "./lib/session.js";
+import { verifySessionToken } from "./lib/session.js";
 import { createProviderRegistry } from "./providers/registry.js";
 import {
   createUsageLogQueue,
@@ -28,14 +28,13 @@ async function start() {
   const managementRepo = createManagementRepository(prisma);
   const usageRepo = createUsageRepository(prisma);
 
-  const getSessionUserId = async (authHeader: string | undefined) => {
-    const token = extractBearerToken(authHeader);
-    return token ? verifySessionToken(token, env.SESSION_SECRET) : null;
-  };
+  const getSessionUserId = async (sessionToken: string | undefined) =>
+    sessionToken ? verifySessionToken(sessionToken, env.SESSION_SECRET) : null;
 
   const app = await buildApp({
     logLevel: env.LOG_LEVEL,
     prettyLogs: env.NODE_ENV === "development",
+    secureCookies: env.NODE_ENV === "production",
     readiness: {
       checkDatabase: async () => {
         await prisma.$queryRaw`SELECT 1`;

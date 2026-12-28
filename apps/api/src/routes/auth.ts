@@ -2,11 +2,8 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
 import { hashPassword, verifyPassword } from "../lib/password.js";
-import {
-  extractBearerToken,
-  signSessionToken,
-  verifySessionToken,
-} from "../lib/session.js";
+import { signSessionToken, verifySessionToken } from "../lib/session.js";
+import { SESSION_COOKIE, sessionCookieOptions } from "../lib/session-cookie.js";
 
 export interface AuthUser {
   id: string;
@@ -21,14 +18,19 @@ export interface AuthDeps {
   createUser: (email: string, passwordHash: string) => Promise<{ id: string; email: string }>;
 }
 
+export interface AuthRoutesOptions {
+  deps: AuthDeps;
+  secureCookies: boolean;
+}
+
 const authBodySchema = z.object({
   email: z.string().email().transform((e) => e.trim().toLowerCase()),
   password: z.string().min(8).max(128),
 });
 
-export const authRoutes: FastifyPluginAsync<{ deps: AuthDeps }> = async (
+export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
   app,
-  { deps },
+  { deps, secureCookies },
 ) => {
   app.post("/v1/auth/register", async (request, reply) => {
     const body = authBodySchema.parse(request.body);
@@ -38,18 +40,16 @@ export const authRoutes: FastifyPluginAsync<{ deps: AuthDeps }> = async (
     }
 
     const user = await deps.createUser(body.email, hashPassword(body.password));
-    const token = signSessionToken(user.id, deps.sessionSecret);
+    reply.setCookie(
+      SESSION_COOKIE,
+      signSessionToken(user.id, deps.sessionSecret),
+      sessionCookieOptions(secureCookies),
+    );
 
-    return reply.code(201).send({
-      data: {
-        id: user.id,
-        email: user.email,
-        token,
-      },
-    });
+    return reply.code(201).send({ data: { id: user.id, email: user.email } });
   });
 
-  app.post("/v1/auth/login", async (request) => {
+  app.post("/v1/auth/login", async (request, reply) => {
     const body = authBodySchema.parse(request.body);
     const user = await deps.findUserByEmail(body.email);
 
@@ -57,18 +57,17 @@ export const authRoutes: FastifyPluginAsync<{ deps: AuthDeps }> = async (
       throw new AppError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
 
-    const token = signSessionToken(user.id, deps.sessionSecret);
-    return {
-      data: {
-        id: user.id,
-        email: user.email,
-        token,
-      },
-    };
+    reply.setCookie(
+      SESSION_COOKIE,
+      signSessionToken(user.id, deps.sessionSecret),
+      sessionCookieOptions(secureCookies),
+    );
+
+    return { data: { id: user.id, email: user.email } };
   });
 
   app.get("/v1/auth/me", async (request) => {
-    const token = extractBearerToken(request.headers.authorization);
+    const token = request.cookies[SESSION_COOKIE];
     const userId = token ? verifySessionToken(token, deps.sessionSecret) : null;
     if (!userId) {
       throw new AppError(401, "UNAUTHORIZED", "Authentication required.");

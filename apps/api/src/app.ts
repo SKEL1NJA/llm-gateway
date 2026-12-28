@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import cookie from "@fastify/cookie";
 import Fastify from "fastify";
 import { registerErrorHandling } from "./plugins/error-handler.js";
 import { authRoutes, type AuthDeps } from "./routes/auth.js";
@@ -14,6 +15,7 @@ export interface BuildAppOptions {
   logLevel?: string;
   prettyLogs?: boolean;
   readiness?: ReadinessChecks;
+  secureCookies?: boolean;
   auth?: AuthDeps;
   gateway?: GatewayDeps;
   management?: ManagementDeps;
@@ -45,10 +47,14 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   registerErrorHandling(app);
+  await app.register(cookie);
   await app.register(healthRoutes, { readiness: options.readiness });
 
   if (options.auth) {
-    await app.register(authRoutes, { deps: options.auth });
+    await app.register(authRoutes, {
+      deps: options.auth,
+      secureCookies: options.secureCookies ?? false,
+    });
   }
 
   if (options.gateway) {

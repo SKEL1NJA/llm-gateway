@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { SESSION_MAX_AGE_SECONDS } from "./session-cookie.js";
 
 export function signSessionToken(userId: string, secret: string): string {
   const payload = Buffer.from(
@@ -11,6 +12,7 @@ export function signSessionToken(userId: string, secret: string): string {
 export function verifySessionToken(
   token: string,
   secret: string,
+  now: number = Date.now(),
 ): string | null {
   const parts = token.split(".");
   if (parts.length !== 2) {
@@ -39,7 +41,10 @@ export function verifySessionToken(
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8"),
-    ) as { sub?: unknown };
+    ) as { sub?: unknown; iat?: unknown };
+    if (typeof parsed.iat !== "number" || now - parsed.iat > SESSION_MAX_AGE_SECONDS * 1000) {
+      return null;
+    }
     return typeof parsed.sub === "string" && parsed.sub.length > 0
       ? parsed.sub
       : null;

@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { generateApiKey } from "../lib/api-key.js";
 import { AppError } from "../lib/errors.js";
+import { SESSION_COOKIE } from "../lib/session-cookie.js";
 
 export interface ProjectRecord {
   id: string;
@@ -31,7 +32,7 @@ export interface RoutingRuleRecord {
 }
 
 export interface ManagementDeps {
-  getSessionUserId: (authHeader: string | undefined) => Promise<string | null>;
+  getSessionUserId: (sessionToken: string | undefined) => Promise<string | null>;
   listProjects: (ownerId: string) => Promise<ProjectRecord[]>;
   createProject: (ownerId: string, name: string) => Promise<ProjectRecord>;
   findProject: (projectId: string) => Promise<ProjectRecord | null>;
@@ -72,8 +73,8 @@ const putRoutingSchema = z.object({
 export const managementRoutes: FastifyPluginAsync<{
   deps: ManagementDeps;
 }> = async (app, { deps }) => {
-  async function requireUser(authHeader: string | undefined): Promise<string> {
-    const userId = await deps.getSessionUserId(authHeader);
+  async function requireUser(sessionToken: string | undefined): Promise<string> {
+    const userId = await deps.getSessionUserId(sessionToken);
     if (!userId) {
       throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
     }
@@ -95,13 +96,13 @@ export const managementRoutes: FastifyPluginAsync<{
   }
 
   app.get("/v1/projects", async (request) => {
-    const userId = await requireUser(request.headers.authorization);
+    const userId = await requireUser(request.cookies[SESSION_COOKIE]);
     const data = await deps.listProjects(userId);
     return { data };
   });
 
   app.post("/v1/projects", async (request, reply) => {
-    const userId = await requireUser(request.headers.authorization);
+    const userId = await requireUser(request.cookies[SESSION_COOKIE]);
     const body = createProjectSchema.parse(request.body);
     const project = await deps.createProject(userId, body.name);
     return reply.code(201).send({ data: project });
@@ -110,7 +111,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.delete<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId",
     async (request, reply) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       await deps.deleteProject(request.params.projectId);
       return reply.code(204).send();
@@ -120,7 +121,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.get<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId/keys",
     async (request) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       const data = await deps.listApiKeys(request.params.projectId);
       return { data };
@@ -130,7 +131,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.post<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId/keys",
     async (request, reply) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       const body = createKeySchema.parse(request.body);
       const generated = generateApiKey();
@@ -156,7 +157,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.delete<{ Params: { projectId: string; keyId: string } }>(
     "/v1/projects/:projectId/keys/:keyId",
     async (request, reply) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       const revoked = await deps.revokeApiKey(
         request.params.projectId,
@@ -172,7 +173,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.get<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId/routing",
     async (request) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       const data = deps.listRoutingRules
         ? await deps.listRoutingRules(request.params.projectId)
@@ -184,7 +185,7 @@ export const managementRoutes: FastifyPluginAsync<{
   app.put<{ Params: { projectId: string } }>(
     "/v1/projects/:projectId/routing",
     async (request) => {
-      const userId = await requireUser(request.headers.authorization);
+      const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
       const body = putRoutingSchema.parse(request.body);
       const data = deps.replaceRoutingRules
