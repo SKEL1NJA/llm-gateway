@@ -1,9 +1,15 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
 import { hashPassword, verifyPassword } from "../lib/password.js";
 import { signSessionToken, verifySessionToken } from "../lib/session.js";
-import { SESSION_COOKIE, sessionCookieOptions } from "../lib/session-cookie.js";
+import {
+  CSRF_COOKIE,
+  SESSION_COOKIE,
+  csrfCookieOptions,
+  generateCsrfToken,
+  sessionCookieOptions,
+} from "../lib/session-cookie.js";
 
 export interface AuthUser {
   id: string;
@@ -32,6 +38,14 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
   app,
   { deps, secureCookies },
 ) => {
+  function startSession(reply: FastifyReply, userId: string) {
+    reply.setCookie(
+      SESSION_COOKIE,
+      signSessionToken(userId, deps.sessionSecret),
+      sessionCookieOptions(secureCookies),
+    );
+    reply.setCookie(CSRF_COOKIE, generateCsrfToken(), csrfCookieOptions(secureCookies));
+  }
   app.post("/v1/auth/register", async (request, reply) => {
     const body = authBodySchema.parse(request.body);
     const existing = await deps.findUserByEmail(body.email);
@@ -40,11 +54,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
     }
 
     const user = await deps.createUser(body.email, hashPassword(body.password));
-    reply.setCookie(
-      SESSION_COOKIE,
-      signSessionToken(user.id, deps.sessionSecret),
-      sessionCookieOptions(secureCookies),
-    );
+    startSession(reply, user.id);
 
     return reply.code(201).send({ data: { id: user.id, email: user.email } });
   });
@@ -57,11 +67,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
       throw new AppError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
 
-    reply.setCookie(
-      SESSION_COOKIE,
-      signSessionToken(user.id, deps.sessionSecret),
-      sessionCookieOptions(secureCookies),
-    );
+    startSession(reply, user.id);
 
     return { data: { id: user.id, email: user.email } };
   });

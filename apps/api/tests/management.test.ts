@@ -83,12 +83,14 @@ describe("management routes", () => {
       logLevel: "silent",
       management: createTestManagementDeps(),
     });
-    const cookies = { lgw_session: "user_1" };
+    const cookies = { lgw_session: "user_1", lgw_csrf: "csrf_test" };
+    const headers = { "x-csrf-token": "csrf_test" };
 
     const createdProject = await app.inject({
       method: "POST",
       url: "/v1/projects",
       cookies,
+      headers,
       payload: { name: "demo-app" },
     });
     expect(createdProject.statusCode).toBe(201);
@@ -98,6 +100,7 @@ describe("management routes", () => {
       method: "POST",
       url: `/v1/projects/${projectId}/keys`,
       cookies,
+      headers,
       payload: { name: "local-dev", rateLimitRpm: 30 },
     });
     expect(createdKey.statusCode).toBe(201);
@@ -108,6 +111,7 @@ describe("management routes", () => {
       method: "GET",
       url: `/v1/projects/${projectId}/keys`,
       cookies,
+      headers,
     });
     expect(listed.statusCode).toBe(200);
     expect(listed.json().data[0].key).toBeUndefined();
@@ -117,6 +121,7 @@ describe("management routes", () => {
       method: "DELETE",
       url: `/v1/projects/${projectId}/keys/${keyId}`,
       cookies,
+      headers,
     });
     expect(revoked.statusCode).toBe(204);
   });

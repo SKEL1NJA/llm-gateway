@@ -61,6 +61,10 @@ describe("auth routes", () => {
     expect(session?.httpOnly).toBe(true);
     expect(session?.sameSite).toBe("Lax");
     expect(session?.path).toBe("/");
+    const csrf = response.cookies.find((c) => c.name === "lgw_csrf");
+    expect(csrf?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(csrf?.httpOnly).toBeUndefined();
+    expect(csrf?.sameSite).toBe("Lax");
   });
 
   it("marks the cookie Secure when secureCookies is enabled", async () => {

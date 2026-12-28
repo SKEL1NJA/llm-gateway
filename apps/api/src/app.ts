@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import cookie from "@fastify/cookie";
 import Fastify from "fastify";
+import { registerCsrfProtection } from "./plugins/csrf.js";
 import { registerErrorHandling } from "./plugins/error-handler.js";
 import { authRoutes, type AuthDeps } from "./routes/auth.js";
 import { gatewayRoutes, type GatewayDeps } from "./routes/gateway.js";
@@ -48,6 +49,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   registerErrorHandling(app);
   await app.register(cookie);
+  registerCsrfProtection(app);
   await app.register(healthRoutes, { readiness: options.readiness });
 
   if (options.auth) {
