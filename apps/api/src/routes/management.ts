@@ -18,6 +18,7 @@ export interface ApiKeyRecord {
   keyPrefix: string;
   rateLimitRpm: number;
   monthlyBudgetUsd: string | null;
+  lastUsedAt?: Date | null;
   revokedAt: Date | null;
   createdAt: Date;
 }
@@ -65,7 +66,7 @@ const updateProjectSchema = z.object({
 });
 
 const createKeySchema = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
   rateLimitRpm: z.number().int().min(1).max(10_000).optional().default(60),
   monthlyBudgetUsd: z.string().regex(/^\d+(\.\d{1,6})?$/).nullable().optional(),
 });
