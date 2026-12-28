@@ -180,6 +180,9 @@ describe("projects screen", () => {
           },
         });
       }
+      if (url === "/v1/projects/proj_1/keys") {
+        return jsonResponse({ data: [] });
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
