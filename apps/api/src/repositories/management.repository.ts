@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../lib/errors.js";
 import type {
   ApiKeyRecord,
+  CatalogModelRecord,
   ProjectRecord,
   RoutingRuleRecord,
 } from "../routes/management.js";
@@ -51,8 +52,19 @@ export function createManagementRepository(prisma: PrismaClient) {
       });
     },
 
+    async updateProject(projectId: string, name: string): Promise<ProjectRecord> {
+      return prisma.project.update({
+        where: { id: projectId },
+        data: { name },
+        select: { id: true, ownerId: true, name: true, createdAt: true },
+      });
+    },
+
     async deleteProject(projectId: string): Promise<void> {
-      await prisma.project.delete({ where: { id: projectId } });
+      await prisma.$transaction([
+        prisma.requestLog.deleteMany({ where: { projectId } }),
+        prisma.project.delete({ where: { id: projectId } }),
+      ]);
     },
 
     async listApiKeys(projectId: string): Promise<ApiKeyRecord[]> {
@@ -66,6 +78,7 @@ export function createManagementRepository(prisma: PrismaClient) {
           keyPrefix: true,
           rateLimitRpm: true,
           monthlyBudgetUsd: true,
+          lastUsedAt: true,
           revokedAt: true,
           createdAt: true,
         },
@@ -100,6 +113,7 @@ export function createManagementRepository(prisma: PrismaClient) {
           keyPrefix: true,
           rateLimitRpm: true,
           monthlyBudgetUsd: true,
+          lastUsedAt: true,
           revokedAt: true,
           createdAt: true,
         },
@@ -170,6 +184,35 @@ export function createManagementRepository(prisma: PrismaClient) {
       });
 
       return this.listRoutingRules(projectId);
+    },
+
+    async deleteRoutingRules(
+      projectId: string,
+      requestedModel: string,
+    ): Promise<boolean> {
+      const deleted = await prisma.routingRule.deleteMany({
+        where: { projectId, requestedModel },
+      });
+      return deleted.count > 0;
+    },
+
+    async listCatalogModels(): Promise<CatalogModelRecord[]> {
+      const rows = await prisma.model.findMany({
+        where: { isEnabled: true },
+        orderBy: [{ provider: "asc" }, { slug: "asc" }],
+        select: {
+          id: true,
+          slug: true,
+          provider: true,
+          inputCostPer1m: true,
+          outputCostPer1m: true,
+        },
+      });
+      return rows.map((row) => ({
+        ...row,
+        inputCostPer1m: row.inputCostPer1m.toString(),
+        outputCostPer1m: row.outputCostPer1m.toString(),
+      }));
     },
   };
 }

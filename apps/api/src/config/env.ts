@@ -13,7 +13,6 @@ const envSchema = z.object({
     .default("info"),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
-  SESSION_SECRET: z.string().min(16),
   CORS_ORIGIN: z.string().url(),
   GROQ_API_KEY: optionalApiKey,
   OPENROUTER_API_KEY: optionalApiKey,

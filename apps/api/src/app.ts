@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
 import Fastify from "fastify";
+import { registerCsrfProtection } from "./plugins/csrf.js";
 import { registerErrorHandling } from "./plugins/error-handler.js";
 import { authRoutes, type AuthDeps } from "./routes/auth.js";
 import { gatewayRoutes, type GatewayDeps } from "./routes/gateway.js";
@@ -14,6 +17,8 @@ export interface BuildAppOptions {
   logLevel?: string;
   prettyLogs?: boolean;
   readiness?: ReadinessChecks;
+  secureCookies?: boolean;
+  corsOrigin?: string;
   auth?: AuthDeps;
   gateway?: GatewayDeps;
   management?: ManagementDeps;
@@ -45,10 +50,25 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   registerErrorHandling(app);
+  if (options.corsOrigin) {
+    await app.register(cors, {
+      origin: options.corsOrigin,
+      credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+      allowedHeaders: ["Content-Type", "X-CSRF-Token", "X-Request-Id"],
+      exposedHeaders: ["X-Request-Id"],
+      maxAge: 600,
+    });
+  }
+  await app.register(cookie);
+  registerCsrfProtection(app);
   await app.register(healthRoutes, { readiness: options.readiness });
 
   if (options.auth) {
-    await app.register(authRoutes, { deps: options.auth });
+    await app.register(authRoutes, {
+      deps: options.auth,
+      secureCookies: options.secureCookies ?? false,
+    });
   }
 
   if (options.gateway) {

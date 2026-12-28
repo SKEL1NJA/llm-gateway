@@ -2,7 +2,7 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { createRedisClient } from "./lib/redis.js";
-import { extractBearerToken, verifySessionToken } from "./lib/session.js";
+import { createRedisSessionStore } from "./lib/session-store.js";
 import { createProviderRegistry } from "./providers/registry.js";
 import {
   createUsageLogQueue,
@@ -28,14 +28,15 @@ async function start() {
   const managementRepo = createManagementRepository(prisma);
   const usageRepo = createUsageRepository(prisma);
 
-  const getSessionUserId = async (authHeader: string | undefined) => {
-    const token = extractBearerToken(authHeader);
-    return token ? verifySessionToken(token, env.SESSION_SECRET) : null;
-  };
+  const sessionStore = createRedisSessionStore(redis);
+  const getSessionUserId = async (sessionToken: string | undefined) =>
+    sessionStore.resolve(sessionToken);
 
   const app = await buildApp({
     logLevel: env.LOG_LEVEL,
     prettyLogs: env.NODE_ENV === "development",
+    secureCookies: env.NODE_ENV === "production",
+    corsOrigin: env.CORS_ORIGIN,
     readiness: {
       checkDatabase: async () => {
         await prisma.$queryRaw`SELECT 1`;
@@ -45,7 +46,7 @@ async function start() {
       },
     },
     auth: {
-      sessionSecret: env.SESSION_SECRET,
+      sessionStore,
       findUserByEmail: managementRepo.findUserByEmail,
       findUserById: managementRepo.findUserById,
       createUser: managementRepo.createUser,
@@ -79,18 +80,22 @@ async function start() {
       listProjects: managementRepo.listProjects,
       createProject: managementRepo.createProject,
       findProject: managementRepo.findProject,
+      updateProject: managementRepo.updateProject,
       deleteProject: managementRepo.deleteProject,
       listApiKeys: managementRepo.listApiKeys,
       createApiKey: managementRepo.createApiKey,
       revokeApiKey: managementRepo.revokeApiKey,
       listRoutingRules: managementRepo.listRoutingRules.bind(managementRepo),
       replaceRoutingRules: managementRepo.replaceRoutingRules.bind(managementRepo),
+      deleteRoutingRules: managementRepo.deleteRoutingRules,
+      listCatalogModels: managementRepo.listCatalogModels,
     },
     usage: {
       getSessionUserId,
       isProjectOwner: usageRepo.isProjectOwner,
       getSummary: usageRepo.getSummary,
       getLogs: usageRepo.getLogs,
+      getTimeseries: usageRepo.getTimeseries,
     },
   });
 
