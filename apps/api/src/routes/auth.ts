@@ -72,6 +72,12 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
     return { data: { id: user.id, email: user.email } };
   });
 
+  app.post("/v1/auth/logout", async (_request, reply) => {
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    reply.clearCookie(CSRF_COOKIE, { path: "/" });
+    return reply.code(204).send();
+  });
+
   app.get("/v1/auth/me", async (request) => {
     const token = request.cookies[SESSION_COOKIE];
     const userId = token ? verifySessionToken(token, deps.sessionSecret) : null;

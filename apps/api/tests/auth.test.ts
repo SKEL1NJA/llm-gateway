@@ -124,4 +124,41 @@ describe("auth routes", () => {
     expect(response.json().error.code).toBe("UNAUTHORIZED");
     expect(response.cookies).toHaveLength(0);
   });
+
+  it("logs out by expiring both cookies and requires the CSRF token", async () => {
+    app = await buildApp({ logLevel: "silent", auth: createTestAuthDeps() });
+    const register = await app.inject({
+      method: "POST",
+      url: "/v1/auth/register",
+      payload: credentials,
+    });
+    const session = register.cookies.find((c) => c.name === "lgw_session")!.value;
+    const csrf = register.cookies.find((c) => c.name === "lgw_csrf")!.value;
+    const cookies = { lgw_session: session, lgw_csrf: csrf };
+
+    const blocked = await app.inject({ method: "POST", url: "/v1/auth/logout", cookies });
+    expect(blocked.statusCode).toBe(403);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/logout",
+      cookies,
+      headers: { "x-csrf-token": csrf },
+    });
+
+    expect(response.statusCode).toBe(204);
+    for (const name of ["lgw_session", "lgw_csrf"]) {
+      const cleared = response.cookies.find((c) => c.name === name);
+      expect(cleared?.value).toBe("");
+      expect(cleared?.expires?.getTime()).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
+  it("allows logout without a session so stale clients can always clear state", async () => {
+    app = await buildApp({ logLevel: "silent", auth: createTestAuthDeps() });
+
+    const response = await app.inject({ method: "POST", url: "/v1/auth/logout" });
+
+    expect(response.statusCode).toBe(204);
+  });
 });
