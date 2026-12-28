@@ -105,11 +105,18 @@ export function createUsageRepository(prisma: PrismaClient) {
 
     async getLogs(filter: {
       projectId: string;
+      from: Date;
+      to: Date;
+      apiKeyId?: string;
       limit: number;
       cursor?: string;
     }): Promise<{ data: UsageLogEntry[]; nextCursor: string | null }> {
       const rows = await prisma.requestLog.findMany({
-        where: { projectId: filter.projectId },
+        where: {
+          projectId: filter.projectId,
+          createdAt: { gte: filter.from, lte: filter.to },
+          ...(filter.apiKeyId ? { apiKeyId: filter.apiKeyId } : {}),
+        },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: filter.limit + 1,
         ...(filter.cursor ? { cursor: { id: filter.cursor }, skip: 1 } : {}),
@@ -118,12 +125,15 @@ export function createUsageRepository(prisma: PrismaClient) {
           requestId: true,
           apiKeyId: true,
           requestedModel: true,
+          servedModel: { select: { slug: true } },
           statusCode: true,
+          isStream: true,
           cacheHit: true,
           fallbackUsed: true,
           totalTokens: true,
           costUsd: true,
           latencyMs: true,
+          errorCode: true,
           createdAt: true,
         },
       });
@@ -132,8 +142,9 @@ export function createUsageRepository(prisma: PrismaClient) {
       const items = hasMore ? rows.slice(0, filter.limit) : rows;
 
       return {
-        data: items.map((item) => ({
+        data: items.map(({ servedModel, ...item }) => ({
           ...item,
+          servedModelSlug: servedModel?.slug ?? null,
           costUsd: item.costUsd.toString(),
         })),
         nextCursor: hasMore ? items[items.length - 1]!.id : null,

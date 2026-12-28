@@ -17,12 +17,15 @@ export interface UsageLogEntry {
   requestId: string;
   apiKeyId: string;
   requestedModel: string;
+  servedModelSlug?: string | null;
   statusCode: number;
+  isStream?: boolean;
   cacheHit: boolean;
   fallbackUsed: boolean;
   totalTokens: number;
   costUsd: string;
   latencyMs: number;
+  errorCode?: string | null;
   createdAt: Date;
 }
 
@@ -37,6 +40,9 @@ export interface UsageDeps {
   }) => Promise<UsageSummary>;
   getLogs: (filter: {
     projectId: string;
+    from: Date;
+    to: Date;
+    apiKeyId?: string;
     limit: number;
     cursor?: string;
   }) => Promise<{ data: UsageLogEntry[]; nextCursor: string | null }>;
@@ -83,8 +89,7 @@ function resolveRange(query: { from?: string; to?: string }) {
   return { from, to };
 }
 
-const logsQuerySchema = z.object({
-  projectId: z.string().min(1),
+const logsQuerySchema = summaryQuerySchema.extend({
   limit: z.coerce.number().int().min(1).max(100).default(25),
   cursor: z.string().min(1).optional(),
 });
@@ -151,9 +156,13 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
   app.get("/v1/usage/logs", async (request) => {
     const query = logsQuerySchema.parse(request.query);
     await authorize(request.cookies[SESSION_COOKIE], query.projectId);
+    const { from, to } = resolveRange(query);
 
     return deps.getLogs({
       projectId: query.projectId,
+      from,
+      to,
+      apiKeyId: query.apiKeyId,
       limit: query.limit,
       cursor: query.cursor,
     });

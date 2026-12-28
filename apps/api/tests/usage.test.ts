@@ -102,7 +102,7 @@ describe("usage routes", () => {
 
     const logs = await app.inject({
       method: "GET",
-      url: "/v1/usage/logs?projectId=proj_1&limit=10",
+      url: "/v1/usage/logs?projectId=proj_1&limit=10&apiKeyId=key_1&from=2026-12-20T00:00:00.000Z&to=2026-12-28T00:00:00.000Z",
       cookies,
     });
     expect(logs.statusCode).toBe(200);
