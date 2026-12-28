@@ -35,6 +35,7 @@ async function start() {
     logLevel: env.LOG_LEVEL,
     prettyLogs: env.NODE_ENV === "development",
     secureCookies: env.NODE_ENV === "production",
+    corsOrigin: env.CORS_ORIGIN,
     readiness: {
       checkDatabase: async () => {
         await prisma.$queryRaw`SELECT 1`;
