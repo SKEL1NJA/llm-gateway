@@ -131,10 +131,18 @@ Auth uses an `httpOnly` session cookie (so browser JavaScript cannot steal the t
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/v1/auth/register` | Create account (`email`, `password`) |
-| `POST` | `/v1/auth/login` | Sign in and set session cookie |
-| `POST` | `/v1/auth/logout` | Clear session cookie |
+| `POST` | `/v1/auth/register` | Create account (`email`, `password`), sets session cookies, returns `{ data: { id, email } }` |
+| `POST` | `/v1/auth/login` | Sign in, sets session cookies, returns `{ data: { id, email } }` |
+| `POST` | `/v1/auth/logout` | Expire session cookies (`204`) |
 | `GET` | `/v1/auth/me` | Return current user |
+
+Cookies set on register/login (7-day lifetime, `SameSite=Lax`, `Path=/`, `Secure` in production):
+- `lgw_session` — signed session token, `httpOnly`
+- `lgw_csrf` — random CSRF token, readable by the dashboard
+
+CSRF protection (double-submit cookie): any `POST`, `PUT`, `PATCH` or `DELETE` sent with an `lgw_session` cookie must include an `X-CSRF-Token` header equal to the `lgw_csrf` cookie, otherwise the API returns `403 FORBIDDEN`.
+
+CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers are `Content-Type`, `X-CSRF-Token` and `X-Request-Id`; `X-Request-Id` is exposed to the browser.
 
 ---
 
@@ -176,3 +184,21 @@ Query parameters supported on all three endpoints:
 | `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate, avg latency |
 | `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`) for Recharts |
 | `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`) |
+
+### `GET /v1/usage/timeseries`
+`interval` is `hour` or `day` (default `day`). Buckets are aligned to UTC and every bucket in the range is returned, with zeros for periods that had no traffic. A range may contain at most 1,000 buckets and `from` must be before `to`.
+```json
+{
+  "data": [
+    {
+      "bucket": "2026-12-27T00:00:00.000Z",
+      "requests": 3,
+      "totalTokens": 360,
+      "costUsd": "0.000120",
+      "errors": 1,
+      "cacheHits": 1
+    }
+  ],
+  "meta": { "interval": "day", "from": "2026-12-20T00:00:00.000Z", "to": "2026-12-27T00:00:00.000Z" }
+}
+```
