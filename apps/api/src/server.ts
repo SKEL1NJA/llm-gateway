@@ -91,6 +91,7 @@ async function start() {
       isProjectOwner: usageRepo.isProjectOwner,
       getSummary: usageRepo.getSummary,
       getLogs: usageRepo.getLogs,
+      getTimeseries: usageRepo.getTimeseries,
     },
   });
 

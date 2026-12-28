@@ -40,7 +40,28 @@ export interface UsageDeps {
     limit: number;
     cursor?: string;
   }) => Promise<{ data: UsageLogEntry[]; nextCursor: string | null }>;
+  getTimeseries: (filter: {
+    projectId: string;
+    from: Date;
+    to: Date;
+    interval: UsageInterval;
+    apiKeyId?: string;
+  }) => Promise<UsageTimeseriesPoint[]>;
 }
+
+export type UsageInterval = "hour" | "day";
+
+export interface UsageTimeseriesPoint {
+  bucket: Date;
+  requests: number;
+  totalTokens: number;
+  costUsd: string;
+  errors: number;
+  cacheHits: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_BUCKETS = 1_000;
 
 const summaryQuerySchema = z.object({
   projectId: z.string().min(1),
@@ -48,6 +69,19 @@ const summaryQuerySchema = z.object({
   to: z.string().datetime().optional(),
   apiKeyId: z.string().min(1).optional(),
 });
+
+const timeseriesQuerySchema = summaryQuerySchema.extend({
+  interval: z.enum(["hour", "day"]).default("day"),
+});
+
+function resolveRange(query: { from?: string; to?: string }) {
+  const to = query.to ? new Date(query.to) : new Date();
+  const from = query.from ? new Date(query.from) : new Date(to.getTime() - 7 * DAY_MS);
+  if (from >= to) {
+    throw new AppError(400, "VALIDATION_ERROR", "`from` must be before `to`.");
+  }
+  return { from, to };
+}
 
 const logsQuerySchema = z.object({
   projectId: z.string().min(1),
@@ -77,10 +111,7 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
     const query = summaryQuerySchema.parse(request.query);
     await authorize(request.cookies[SESSION_COOKIE], query.projectId);
 
-    const to = query.to ? new Date(query.to) : new Date();
-    const from = query.from
-      ? new Date(query.from)
-      : new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const { from, to } = resolveRange(query);
 
     const summary = await deps.getSummary({
       projectId: query.projectId,
@@ -90,6 +121,31 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
     });
 
     return { data: summary };
+  });
+
+  app.get("/v1/usage/timeseries", async (request) => {
+    const query = timeseriesQuerySchema.parse(request.query);
+    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
+
+    const { from, to } = resolveRange(query);
+    const bucketMs = query.interval === "hour" ? DAY_MS / 24 : DAY_MS;
+    if ((to.getTime() - from.getTime()) / bucketMs > MAX_BUCKETS) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Range is too large for interval \`${query.interval}\` (max ${MAX_BUCKETS} buckets).`,
+      );
+    }
+
+    const data = await deps.getTimeseries({
+      projectId: query.projectId,
+      from,
+      to,
+      interval: query.interval,
+      apiKeyId: query.apiKeyId,
+    });
+
+    return { data, meta: { interval: query.interval, from, to } };
   });
 
   app.get("/v1/usage/logs", async (request) => {
