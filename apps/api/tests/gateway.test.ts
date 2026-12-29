@@ -733,4 +733,53 @@ describe("gateway routes", () => {
       "monthly budget exceeded",
     );
   });
+
+  it("estimates usage and sets usageEstimated true when a completed stream omits usage", async () => {
+    const { deps, enqueueUsageLog, chatCompletionStream } = createTestDeps();
+    deps.resolveRoutingTargets = async () => [PRICED_STREAM_MODEL];
+    chatCompletionStream.mockResolvedValue(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encodeSse([
+              'data: {"id":"chatcmpl_no_usage","choices":[{"index":0,"delta":{"content":"Estimated stream reply"}}]}\n\n',
+              "data: [DONE]\n\n",
+            ]),
+          );
+          controller.close();
+        },
+      }),
+    );
+
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload: {
+        model: PRICED_STREAM_MODEL.slug,
+        messages: [{ role: "user", content: "No usage chunk provider" }],
+        stream: true,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    await vi.waitFor(() => {
+      expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    });
+    const loggedJob = enqueueUsageLog.mock.calls[0]![0];
+    expect(loggedJob).toMatchObject({
+      statusCode: 200,
+      isStream: true,
+      usageEstimated: true,
+      errorCode: null,
+    });
+    expect(loggedJob.promptTokens).toBeGreaterThan(0);
+    expect(loggedJob.completionTokens).toBeGreaterThan(0);
+    expect(loggedJob.totalTokens).toBe(
+      loggedJob.promptTokens + loggedJob.completionTokens,
+    );
+    expect(Number(loggedJob.costUsd)).toBeGreaterThan(0);
+  });
 });
