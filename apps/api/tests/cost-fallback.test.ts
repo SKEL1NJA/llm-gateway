@@ -60,11 +60,30 @@ describe("fallback service", () => {
     });
   });
 
-  it("throws 502 UPSTREAM_PROVIDER_ERROR when all models fail", async () => {
-    await expect(
-      runWithFallback(targets, async () => {
-        throw new Error("down");
-      }),
-    ).rejects.toThrow(AppError);
+  it("throws 502 UPSTREAM_PROVIDER_ERROR without leaking failure details when all models fail", async () => {
+    const logged: Array<{ model: string; reason: string }> = [];
+
+    let caught: unknown;
+    try {
+      await runWithFallback(
+        targets,
+        async (t) => {
+          throw new Error(`secret upstream error for ${t.slug}`);
+        },
+        (failure) => logged.push(failure),
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AppError);
+    const appError = caught as AppError;
+    expect(appError.statusCode).toBe(502);
+    expect(appError.code).toBe("UPSTREAM_PROVIDER_ERROR");
+    expect(appError.details).toBeUndefined();
+    expect(logged).toEqual([
+      { model: "primary-model", reason: "secret upstream error for primary-model" },
+      { model: "fallback-model", reason: "secret upstream error for fallback-model" },
+    ]);
   });
 });

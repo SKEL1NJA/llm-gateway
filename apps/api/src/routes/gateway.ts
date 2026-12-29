@@ -265,6 +265,12 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
               upstreamAbort.signal,
             );
           },
+          (failure) => {
+            request.log.warn(
+              { model: failure.model, reason: failure.reason },
+              "upstream stream target failed; trying fallback",
+            );
+          },
         );
       } catch (err) {
         reply.raw.off("close", onClientClose);
@@ -366,19 +372,28 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       return;
     }
 
-    const outcome = await runWithFallback(availableTargets, async (target) => {
-      const provider = deps.providers.get(target.provider);
-      if (!provider) {
-        throw new Error(`Provider ${target.provider} is not configured.`);
-      }
-      return provider.chatCompletion({
-        model: target.slug,
-        messages: body.messages,
-        temperature: body.temperature,
-        max_tokens: body.max_tokens,
-        stream: false,
-      });
-    });
+    const outcome = await runWithFallback(
+      availableTargets,
+      async (target) => {
+        const provider = deps.providers.get(target.provider);
+        if (!provider) {
+          throw new Error(`Provider ${target.provider} is not configured.`);
+        }
+        return provider.chatCompletion({
+          model: target.slug,
+          messages: body.messages,
+          temperature: body.temperature,
+          max_tokens: body.max_tokens,
+          stream: false,
+        });
+      },
+      (failure) => {
+        request.log.warn(
+          { model: failure.model, reason: failure.reason },
+          "upstream target failed; trying fallback",
+        );
+      },
+    );
 
     const response = outcome.result;
     const costUsd = calculateCostUsd({

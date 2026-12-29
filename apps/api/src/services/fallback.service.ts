@@ -7,9 +7,15 @@ export interface FallbackResult<T, TTarget> {
   attempts: number;
 }
 
+export interface FallbackFailure {
+  model: string;
+  reason: string;
+}
+
 export async function runWithFallback<T, TTarget extends { slug: string }>(
   targets: TTarget[],
   execute: (target: TTarget) => Promise<T>,
+  onFailure?: (failure: FallbackFailure) => void,
 ): Promise<FallbackResult<T, TTarget>> {
   if (targets.length === 0) {
     throw new AppError(
@@ -18,8 +24,6 @@ export async function runWithFallback<T, TTarget extends { slug: string }>(
       "No target models configured.",
     );
   }
-
-  const failures: Array<{ model: string; reason: string }> = [];
 
   for (let i = 0; i < targets.length; i += 1) {
     const target = targets[i];
@@ -33,7 +37,7 @@ export async function runWithFallback<T, TTarget extends { slug: string }>(
       };
     } catch (error) {
       const reason = error instanceof Error ? error.message : "unknown error";
-      failures.push({ model: target.slug, reason });
+      onFailure?.({ model: target.slug, reason });
     }
   }
 
@@ -41,6 +45,5 @@ export async function runWithFallback<T, TTarget extends { slug: string }>(
     502,
     "UPSTREAM_PROVIDER_ERROR",
     "All configured models failed to respond.",
-    { failures },
   );
 }
