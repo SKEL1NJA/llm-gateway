@@ -638,4 +638,99 @@ describe("gateway routes", () => {
     expect(overBudgetRes.json().error.code).toBe("BUDGET_EXCEEDED");
     expect(chatCompletion).toHaveBeenCalledTimes(1);
   });
+
+  it("logs a 502 UPSTREAM_PROVIDER_ERROR usage record when all providers fail before streaming starts", async () => {
+    const { deps, enqueueUsageLog, chatCompletionStream } = createTestDeps();
+    chatCompletionStream.mockRejectedValue(new Error("Upstream 503 before stream"));
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload: {
+        model: TEST_MODEL.slug,
+        messages: [{ role: "user", content: "Stream that fails before headers" }],
+        stream: true,
+      },
+    });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json().error.code).toBe("UPSTREAM_PROVIDER_ERROR");
+    await vi.waitFor(() => {
+      expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    });
+    expect(enqueueUsageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_1",
+        apiKeyId: "key_1",
+        requestedModel: TEST_MODEL.slug,
+        servedModelId: null,
+        statusCode: 502,
+        isStream: true,
+        cacheHit: false,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        costUsd: "0.000000",
+        usageEstimated: false,
+        errorCode: "UPSTREAM_PROVIDER_ERROR",
+      }),
+    );
+  });
+
+  it("logs server warnings for rate-limited and over-budget requests without enqueueing request_logs", async () => {
+    const { deps, enqueueUsageLog, getApiKeyMonthlySpendUsd } = createTestDeps(1);
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+    const warnSpy = vi.spyOn(app.log, "warn");
+
+    const payload = {
+      model: TEST_MODEL.slug,
+      messages: [{ role: "user", content: "Hello" }],
+    };
+
+    // First request succeeds
+    const first = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload,
+    });
+    expect(first.statusCode).toBe(200);
+    await vi.waitFor(() => {
+      expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    });
+
+    // Second request is rate-limited: server warning only, no extra usage log
+    const rateLimited = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload,
+    });
+    expect(rateLimited.statusCode).toBe(429);
+    expect(rateLimited.json().error.code).toBe("RATE_LIMIT_EXCEEDED");
+
+    // Over-budget request: server warning only, no extra usage log
+    getApiKeyMonthlySpendUsd.mockResolvedValueOnce("10.000000");
+    const overBudget = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${BUDGET_CAPPED_RAW_KEY}` },
+      payload,
+    });
+    expect(overBudget.statusCode).toBe(429);
+    expect(overBudget.json().error.code).toBe("BUDGET_EXCEEDED");
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKeyId: "key_1", projectId: "proj_1" }),
+      "rate limit exceeded",
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKeyId: "key_budget", projectId: "proj_1" }),
+      "monthly budget exceeded",
+    );
+  });
 });

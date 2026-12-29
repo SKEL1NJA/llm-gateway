@@ -164,6 +164,15 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
     reply.header("X-RateLimit-Reset", String(rate.resetAt));
 
     if (!rate.allowed) {
+      request.log.warn(
+        {
+          requestId: request.id,
+          projectId: apiKey.projectId,
+          apiKeyId: apiKey.id,
+          limit: rate.limit,
+        },
+        "rate limit exceeded",
+      );
       throw new AppError(
         429,
         "RATE_LIMIT_EXCEEDED",
@@ -171,11 +180,26 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       );
     }
 
-    await enforceMonthlyBudget({
-      apiKeyId: apiKey.id,
-      monthlyBudgetUsd: apiKey.monthlyBudgetUsd,
-      getMonthlySpendUsd: deps.getApiKeyMonthlySpendUsd,
-    });
+    try {
+      await enforceMonthlyBudget({
+        apiKeyId: apiKey.id,
+        monthlyBudgetUsd: apiKey.monthlyBudgetUsd,
+        getMonthlySpendUsd: deps.getApiKeyMonthlySpendUsd,
+      });
+    } catch (err) {
+      if (err instanceof AppError && err.code === "BUDGET_EXCEEDED") {
+        request.log.warn(
+          {
+            requestId: request.id,
+            projectId: apiKey.projectId,
+            apiKeyId: apiKey.id,
+            monthlyBudgetUsd: apiKey.monthlyBudgetUsd,
+          },
+          "monthly budget exceeded",
+        );
+      }
+      throw err;
+    }
 
     const body = chatCompletionBodySchema.parse(request.body);
     const cacheKey = buildCacheKey({
@@ -274,6 +298,27 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
         );
       } catch (err) {
         reply.raw.off("close", onClientClose);
+        const statusCode = err instanceof AppError ? err.statusCode : 502;
+        const errorCode =
+          err instanceof AppError ? err.code : "UPSTREAM_PROVIDER_ERROR";
+        dispatchUsageLog(request.log, {
+          requestId: request.id,
+          projectId: apiKey.projectId,
+          apiKeyId: apiKey.id,
+          requestedModel: body.model,
+          servedModelId: null,
+          statusCode,
+          isStream: true,
+          cacheHit: false,
+          fallbackUsed: availableTargets.length > 1,
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          costUsd: "0.000000",
+          usageEstimated: false,
+          latencyMs: Date.now() - startedAt,
+          errorCode,
+        });
         throw err;
       }
 
