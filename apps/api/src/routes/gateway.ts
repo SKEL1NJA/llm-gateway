@@ -7,6 +7,7 @@ import type {
   LlmProvider,
 } from "../providers/types.js";
 import type { UsageLogJob } from "../queues/usage-log.queue.js";
+import { enforceMonthlyBudget } from "../services/budget.service.js";
 import {
   buildCacheKey,
   getCachedResponse,
@@ -29,6 +30,7 @@ export interface AuthenticatedApiKey {
   id: string;
   projectId: string;
   rateLimitRpm: number;
+  monthlyBudgetUsd?: string | null;
   revokedAt: Date | null;
   projectArchivedAt?: Date | null;
 }
@@ -43,6 +45,10 @@ export interface GatewayModel {
 
 export interface GatewayDeps {
   findApiKeyByHash: (keyHash: string) => Promise<AuthenticatedApiKey | null>;
+  getApiKeyMonthlySpendUsd?: (
+    apiKeyId: string,
+    monthStart: Date,
+  ) => Promise<string>;
   listEnabledModels: () => Promise<GatewayModel[]>;
   resolveRoutingTargets: (
     projectId: string,
@@ -164,6 +170,12 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
         `Rate limit of ${rate.limit} requests per minute exceeded.`,
       );
     }
+
+    await enforceMonthlyBudget({
+      apiKeyId: apiKey.id,
+      monthlyBudgetUsd: apiKey.monthlyBudgetUsd,
+      getMonthlySpendUsd: deps.getApiKeyMonthlySpendUsd,
+    });
 
     const body = chatCompletionBodySchema.parse(request.body);
     const cacheKey = buildCacheKey({

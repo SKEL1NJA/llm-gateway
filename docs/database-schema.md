@@ -54,7 +54,7 @@ Gateway API keys that client apps send in `Authorization: Bearer lgw_...`.
 | `key_prefix` | `VARCHAR(20)` | Short non-secret preview, e.g. `lgw_live_a1b2` |
 | `key_hash` | `CHAR(64)` | Unique SHA-256 hex hash of the full raw key |
 | `rate_limit_rpm` | `INTEGER` | Requests per minute allowed for this key (default `60`) |
-| `monthly_budget_usd` | `NUMERIC(12, 6)` | Nullable optional soft limit |
+| `monthly_budget_usd` | `NUMERIC(12, 6)` | Nullable optional UTC calendar-month USD cap enforced by the gateway (`429 BUDGET_EXCEEDED`) |
 | `last_used_at` | `TIMESTAMPTZ` | Nullable, updated asynchronously |
 | `revoked_at` | `TIMESTAMPTZ` | Nullable; when set, the key stops working |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |

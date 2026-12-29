@@ -320,7 +320,7 @@ export function ApiKeysPage() {
             placeholder="Leave blank for no cap"
             value={monthlyBudgetUsd}
             onChange={(event) => setMonthlyBudgetUsd(event.target.value)}
-            hint="Recorded on the key for spend tracking (gateway enforcement is not active yet)."
+            hint="Enforced per UTC calendar month; requests return 429 once cumulative spend reaches this cap."
             error={formErrors.monthlyBudgetUsd}
           />
           <div className="flex justify-end gap-2 pt-1">

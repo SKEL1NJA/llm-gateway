@@ -95,6 +95,9 @@ describe("API keys screen", () => {
 
     await user.click(screen.getAllByRole("button", { name: "Create key" })[0]!);
     const createDialog = screen.getByRole("dialog", { name: "Create API key" });
+    expect(
+      within(createDialog).getByText(/Enforced per UTC calendar month/i),
+    ).toBeInTheDocument();
 
     await user.type(within(createDialog).getByLabelText("Name"), "worker-service");
     const rpmInput = within(createDialog).getByLabelText("Rate limit (requests per minute)");

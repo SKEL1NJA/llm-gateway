@@ -36,6 +36,7 @@ Common error codes:
 - `NOT_FOUND` (`404`) — Resource does not exist
 - `CONFLICT` (`409`) — Duplicate email or conflicting rule
 - `RATE_LIMIT_EXCEEDED` (`429`) — Key exceeded its RPM limit
+- `BUDGET_EXCEEDED` (`429`) — Key reached its UTC monthly USD spend budget
 - `UPSTREAM_PROVIDER_ERROR` (`502`) — All primary and fallback providers failed
 - `INTERNAL_ERROR` (`500`) — Unexpected server error (never leaks stack traces)
 
@@ -77,7 +78,7 @@ Lists enabled models available through the gateway.
 ```
 
 ### `POST /v1/chat/completions`
-OpenAI-compatible chat completion endpoint with rate limiting, caching (when `stream: false`), fallback, and async cost logging.
+OpenAI-compatible chat completion endpoint with rate limiting, UTC monthly USD budget enforcement, caching (when `stream: false`), fallback, and async cost logging.
 
 Request body:
 ```json

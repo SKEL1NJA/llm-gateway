@@ -7,6 +7,7 @@ import type { GatewayDeps, GatewayModel } from "../src/routes/gateway.js";
 
 const RAW_KEY = "lgw_live_test_key_123";
 const OTHER_PROJECT_RAW_KEY = "lgw_live_other_proj_456";
+const BUDGET_CAPPED_RAW_KEY = "lgw_live_budget_key_789";
 const TEST_MODEL: GatewayModel = {
   id: "model_1",
   slug: "meta-llama/llama-3.3-70b-instruct:free",
@@ -46,6 +47,7 @@ function createTestDeps(rateLimitRpm = 60): {
   deps: GatewayDeps;
   enqueueUsageLog: ReturnType<typeof vi.fn>;
   saveUsageLogFallback: ReturnType<typeof vi.fn>;
+  getApiKeyMonthlySpendUsd: ReturnType<typeof vi.fn>;
   chatCompletion: ReturnType<typeof vi.fn>;
   chatCompletionStream: ReturnType<typeof vi.fn>;
 } {
@@ -53,6 +55,7 @@ function createTestDeps(rateLimitRpm = 60): {
   const cache = new Map<string, string>();
   const enqueueUsageLog = vi.fn().mockResolvedValue(undefined);
   const saveUsageLogFallback = vi.fn().mockResolvedValue(undefined);
+  const getApiKeyMonthlySpendUsd = vi.fn().mockResolvedValue("0.000000");
   const chatCompletion = vi.fn().mockResolvedValue(sampleCompletion);
   const chatCompletionStream = vi.fn();
   const provider: LlmProvider = {
@@ -64,15 +67,37 @@ function createTestDeps(rateLimitRpm = 60): {
   return {
     enqueueUsageLog,
     saveUsageLogFallback,
+    getApiKeyMonthlySpendUsd,
     chatCompletion,
     chatCompletionStream,
     deps: {
       findApiKeyByHash: async (keyHash) => {
         if (keyHash === hashApiKey(RAW_KEY)) {
-          return { id: "key_1", projectId: "proj_1", rateLimitRpm, revokedAt: null };
+          return {
+            id: "key_1",
+            projectId: "proj_1",
+            rateLimitRpm,
+            monthlyBudgetUsd: null,
+            revokedAt: null,
+          };
         }
         if (keyHash === hashApiKey(OTHER_PROJECT_RAW_KEY)) {
-          return { id: "key_2", projectId: "proj_2", rateLimitRpm, revokedAt: null };
+          return {
+            id: "key_2",
+            projectId: "proj_2",
+            rateLimitRpm,
+            monthlyBudgetUsd: null,
+            revokedAt: null,
+          };
+        }
+        if (keyHash === hashApiKey(BUDGET_CAPPED_RAW_KEY)) {
+          return {
+            id: "key_budget",
+            projectId: "proj_1",
+            rateLimitRpm,
+            monthlyBudgetUsd: "10.000000",
+            revokedAt: null,
+          };
         }
         return null;
       },
@@ -96,6 +121,7 @@ function createTestDeps(rateLimitRpm = 60): {
       },
       enqueueUsageLog,
       saveUsageLogFallback,
+      getApiKeyMonthlySpendUsd,
     },
   };
 }
@@ -561,5 +587,55 @@ describe("gateway routes", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("enforces monthlyBudgetUsd with 429 BUDGET_EXCEEDED before cache lookup and skips spend query for uncapped keys", async () => {
+    const { deps, getApiKeyMonthlySpendUsd, chatCompletion } = createTestDeps();
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const payload = {
+      model: TEST_MODEL.slug,
+      messages: [{ role: "user", content: "Budget check prompt" }],
+    };
+
+    // Uncapped key in proj_1 warms cache and should NOT query monthly spend
+    const uncappedRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload,
+    });
+    expect(uncappedRes.statusCode).toBe(200);
+    expect(getApiKeyMonthlySpendUsd).not.toHaveBeenCalled();
+
+    // Capped key below budget ($9.999999 < $10.000000) succeeds
+    getApiKeyMonthlySpendUsd.mockResolvedValueOnce("9.999999");
+    const underBudgetRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${BUDGET_CAPPED_RAW_KEY}` },
+      payload,
+    });
+    expect(underBudgetRes.statusCode).toBe(200);
+    expect(getApiKeyMonthlySpendUsd).toHaveBeenCalledTimes(1);
+    const [checkedKeyId, monthStart] = getApiKeyMonthlySpendUsd.mock.calls[0] as [
+      string,
+      Date,
+    ];
+    expect(checkedKeyId).toBe("key_budget");
+    expect(monthStart.getUTCDate()).toBe(1);
+    expect(monthStart.getUTCHours()).toBe(0);
+
+    // Capped key at/over budget ($10.000000 >= $10.000000) is blocked with 429 BUDGET_EXCEEDED even on a cached prompt
+    getApiKeyMonthlySpendUsd.mockResolvedValueOnce("10.000000");
+    const overBudgetRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${BUDGET_CAPPED_RAW_KEY}` },
+      payload,
+    });
+    expect(overBudgetRes.statusCode).toBe(429);
+    expect(overBudgetRes.json().error.code).toBe("BUDGET_EXCEEDED");
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
   });
 });

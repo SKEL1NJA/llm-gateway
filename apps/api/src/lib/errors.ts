@@ -5,6 +5,7 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "RATE_LIMIT_EXCEEDED"
+  | "BUDGET_EXCEEDED"
   | "UPSTREAM_PROVIDER_ERROR"
   | "INTERNAL_ERROR";
 
