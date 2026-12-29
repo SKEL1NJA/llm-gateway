@@ -108,3 +108,9 @@ llm-gateway/
 - **Hashed API keys:** We never store raw gateway API keys in the database—only a SHA-256 hash and a short visible prefix (like `lgw_live_a1b2`) so the user can recognize which key is which.
 - **Consistent streaming and caching:** Non-streaming requests can be cached in Redis per project using a hash of the project ID, model, messages, and generation parameters. Streaming requests bypass the cache, stream SSE chunks with backpressure handling and upstream cancellation on client disconnect, and parse SSE usage chunks (falling back to marked token estimation when a stream terminates before usage arrives).
 - **Free local development:** Everything runs free on Windows using Docker Compose (PostgreSQL + Redis), free-tier LLM provider keys or local Ollama, and free GitHub Actions.
+
+## Known Limitations
+
+- **Soft monthly budget enforcement:** Monthly USD caps are checked against `request_logs` before upstream calls. Because usage rows are logged asynchronously, concurrent requests near the cap can briefly overshoot it (a strict hard cap would require pre-request reservations in Redis).
+- **Archived project history in the dashboard:** Archiving a project revokes its active API keys and preserves all `request_logs` in PostgreSQL, but archived projects are hidden from the dashboard and return `404` on management and usage endpoints.
+- **Possible duplicate log on rare queue errors:** If Redis accepts a BullMQ job right before a network error causes `queue.add()` to reject, the direct PostgreSQL fallback write could log the same request twice.
