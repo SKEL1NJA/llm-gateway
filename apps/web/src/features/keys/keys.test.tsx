@@ -120,6 +120,9 @@ describe("API keys screen", () => {
     expect(screen.getByText("120 RPM")).toBeInTheDocument();
     expect(screen.getByText("$25.50")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
+
+    const table = screen.getByRole("table");
+    expect(table.parentElement).toHaveClass("overflow-x-auto");
   });
 
   it("validates key inputs before submitting", async () => {
