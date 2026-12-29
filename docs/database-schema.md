@@ -105,8 +105,9 @@ Append-only receipt for every LLM request that passes through the gateway. Writt
 | `completion_tokens` | `INTEGER` | Default `0` |
 | `total_tokens` | `INTEGER` | Default `0` |
 | `cost_usd` | `NUMERIC(12, 6)` | Calculated from `models` pricing at request time |
+| `usage_estimated` | `BOOLEAN` | Default `false`; `true` when token usage was estimated (e.g. interrupted stream without a provider usage chunk) |
 | `latency_ms` | `INTEGER` | Total response time in milliseconds |
-| `error_code` | `VARCHAR(80)` | Nullable, e.g. `PROVIDER_TIMEOUT` |
+| `error_code` | `VARCHAR(80)` | Nullable, e.g. `UPSTREAM_STREAM_ERROR`, `CLIENT_DISCONNECTED` |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |
 
 **Important indexes for dashboard speed:**

@@ -19,6 +19,11 @@ import {
   checkRateLimit,
   type RateLimitStore,
 } from "../services/rate-limit.service.js";
+import {
+  createSseUsageTracker,
+  estimateStreamUsage,
+  pipeStreamWithBackpressure,
+} from "../services/stream-usage.service.js";
 
 export interface AuthenticatedApiKey {
   id: string;
@@ -155,6 +160,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
           completionTokens: cached.usage.completion_tokens,
           totalTokens: cached.usage.total_tokens,
           costUsd: "0.000000",
+          usageEstimated: false,
           latencyMs: Date.now() - startedAt,
           errorCode: null,
         });
@@ -174,22 +180,49 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
     );
 
     if (body.stream) {
-      const streamOutcome = await runWithFallback(
-        availableTargets,
-        async (target) => {
-          const provider = deps.providers.get(target.provider);
-          if (!provider || !provider.chatCompletionStream) {
-            throw new Error(`Provider ${target.provider} does not support streaming.`);
+      const upstreamAbort = new AbortController();
+      let clientDisconnected = false;
+      let streamCompleted = false;
+      let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
+      const onClientClose = () => {
+        if (!streamCompleted && !reply.raw.writableFinished) {
+          clientDisconnected = true;
+          upstreamAbort.abort();
+          if (activeReader) {
+            void activeReader.cancel("Client disconnected").catch(() => {});
           }
-          return provider.chatCompletionStream({
-            model: target.slug,
-            messages: body.messages,
-            temperature: body.temperature,
-            max_tokens: body.max_tokens,
-            stream: true,
-          });
-        },
-      );
+        }
+      };
+      reply.raw.on("close", onClientClose);
+
+      let streamOutcome;
+      try {
+        streamOutcome = await runWithFallback(
+          availableTargets,
+          async (target) => {
+            const provider = deps.providers.get(target.provider);
+            if (!provider || !provider.chatCompletionStream) {
+              throw new Error(
+                `Provider ${target.provider} does not support streaming.`,
+              );
+            }
+            return provider.chatCompletionStream(
+              {
+                model: target.slug,
+                messages: body.messages,
+                temperature: body.temperature,
+                max_tokens: body.max_tokens,
+                stream: true,
+              },
+              upstreamAbort.signal,
+            );
+          },
+        );
+      } catch (err) {
+        reply.raw.off("close", onClientClose);
+        throw err;
+      }
 
       reply.hijack();
       reply.raw.writeHead(200, {
@@ -204,35 +237,84 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
         "X-Served-Model": streamOutcome.target.slug,
       });
 
-      const reader = streamOutcome.result.getReader();
+      const tracker = createSseUsageTracker();
+      activeReader = streamOutcome.result.getReader();
+      let streamError: unknown = null;
+      let logged = false;
+
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          reply.raw.write(value);
+        await pipeStreamWithBackpressure({
+          reader: activeReader,
+          target: reply.raw,
+          tracker,
+          isDisconnected: () => clientDisconnected,
+        });
+        if (!clientDisconnected) {
+          streamCompleted = true;
+        }
+      } catch (err) {
+        if (!clientDisconnected) {
+          streamError = err;
+          request.log.error({ err }, "upstream stream failed");
         }
       } finally {
-        reader.releaseLock();
-        reply.raw.end();
-      }
+        reply.raw.off("close", onClientClose);
+        tracker.flush();
 
-      void deps.enqueueUsageLog({
-        requestId: request.id,
-        projectId: apiKey.projectId,
-        apiKeyId: apiKey.id,
-        requestedModel: body.model,
-        servedModelId: streamOutcome.target.id,
-        statusCode: 200,
-        isStream: true,
-        cacheHit: false,
-        fallbackUsed: streamOutcome.fallbackUsed,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        costUsd: "0.000000",
-        latencyMs: Date.now() - startedAt,
-        errorCode: null,
-      });
+        if (clientDisconnected) {
+          await activeReader.cancel("Client disconnected").catch(() => {});
+        }
+        activeReader.releaseLock();
+
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+
+        if (!logged) {
+          logged = true;
+          const statusCode = clientDisconnected
+            ? 499
+            : streamError !== null
+              ? 502
+              : 200;
+          const errorCode = clientDisconnected
+            ? "CLIENT_DISCONNECTED"
+            : streamError !== null
+              ? "UPSTREAM_STREAM_ERROR"
+              : null;
+
+          const reportedUsage = tracker.getReportedUsage();
+          const usage =
+            reportedUsage ??
+            estimateStreamUsage(body.messages, tracker.getCompletionText());
+          const usageEstimated = reportedUsage === null;
+          const costUsd = calculateCostUsd({
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            inputCostPer1m: streamOutcome.target.inputCostPer1m,
+            outputCostPer1m: streamOutcome.target.outputCostPer1m,
+          });
+
+          void deps.enqueueUsageLog({
+            requestId: request.id,
+            projectId: apiKey.projectId,
+            apiKeyId: apiKey.id,
+            requestedModel: body.model,
+            servedModelId: streamOutcome.target.id,
+            statusCode,
+            isStream: true,
+            cacheHit: false,
+            fallbackUsed: streamOutcome.fallbackUsed,
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            totalTokens: usage.totalTokens,
+            costUsd,
+            usageEstimated,
+            latencyMs: Date.now() - startedAt,
+            errorCode,
+          });
+        }
+      }
 
       return;
     }
@@ -277,6 +359,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
       completionTokens: response.usage.completion_tokens,
       totalTokens: response.usage.total_tokens,
       costUsd,
+      usageEstimated: false,
       latencyMs: Date.now() - startedAt,
       errorCode: null,
     });

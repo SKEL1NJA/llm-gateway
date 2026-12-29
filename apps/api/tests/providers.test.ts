@@ -87,6 +87,49 @@ describe("OpenAiCompatibleProvider", () => {
       }),
     ).rejects.toThrow(AppError);
   });
+
+  it("sends stream_options.include_usage on streaming calls and forwards external abort signal", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let capturedBody: Record<string, unknown> | undefined;
+
+    const fetchFn = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    });
+
+    const provider = new OpenAiCompatibleProvider({
+      name: "groq",
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: "test-key",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const abortController = new AbortController();
+    await provider.chatCompletionStream(
+      {
+        model: "llama-3.3-70b-versatile",
+        messages: [{ role: "user", content: "Stream hi" }],
+        stream: true,
+      },
+      abortController.signal,
+    );
+
+    expect(capturedBody).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+    abortController.abort();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
 });
 
 describe("createProviderRegistry", () => {

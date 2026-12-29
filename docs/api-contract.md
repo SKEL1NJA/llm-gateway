@@ -120,8 +120,9 @@ Response (`200 OK`, when `stream: false`):
 
 Response (`200 OK`, when `stream: true`):
 - `Content-Type: text/event-stream`
-- Sends `data: {...}\n\n` chunks as tokens arrive
+- Sends `data: {...}\n\n` chunks as tokens arrive (respecting client socket backpressure)
 - Ends with `data: [DONE]\n\n`
+- Logs real token counts and cost from the provider's SSE `usage` chunk (`usageEstimated: false`); if the stream disconnects early (`499` / `CLIENT_DISCONNECTED`) or fails mid-stream (`502` / `UPSTREAM_STREAM_ERROR`) before usage arrives, cancels upstream work and logs estimated tokens and cost (`usageEstimated: true`)
 
 ---
 
@@ -183,9 +184,9 @@ Query parameters supported on all three endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate, avg latency |
-| `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`) for Recharts |
-| `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`) |
+| `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate (status `>= 400`, excluding `499` client disconnects), avg latency |
+| `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`, `errors` excludes `499`) for Recharts |
+| `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`, includes `usageEstimated`) |
 
 ### `GET /v1/usage/timeseries`
 `interval` is `hour` or `day` (default `day`). Buckets are aligned to UTC and every bucket in the range is returned, with zeros for periods that had no traffic. A range may contain at most 1,000 buckets and `from` must be before `to`.

@@ -1,3 +1,4 @@
+import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { hashApiKey } from "../src/lib/api-key.js";
@@ -29,23 +30,39 @@ const sampleCompletion: ChatCompletionResponse = {
   usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
 };
 
+const PRICED_STREAM_MODEL: GatewayModel = {
+  id: "model_priced",
+  slug: "llama-3.3-70b-versatile",
+  provider: "openrouter",
+  inputCostPer1m: "1.000000",
+  outputCostPer1m: "2.000000",
+};
+
+function encodeSse(lines: string[]): Uint8Array {
+  return new TextEncoder().encode(lines.join(""));
+}
+
 function createTestDeps(rateLimitRpm = 60): {
   deps: GatewayDeps;
   enqueueUsageLog: ReturnType<typeof vi.fn>;
   chatCompletion: ReturnType<typeof vi.fn>;
+  chatCompletionStream: ReturnType<typeof vi.fn>;
 } {
   const counts = new Map<string, number>();
   const cache = new Map<string, string>();
   const enqueueUsageLog = vi.fn().mockResolvedValue(undefined);
   const chatCompletion = vi.fn().mockResolvedValue(sampleCompletion);
+  const chatCompletionStream = vi.fn();
   const provider: LlmProvider = {
     name: "openrouter",
     chatCompletion,
+    chatCompletionStream,
   };
 
   return {
     enqueueUsageLog,
     chatCompletion,
+    chatCompletionStream,
     deps: {
       findApiKeyByHash: async (keyHash) => {
         if (keyHash === hashApiKey(RAW_KEY)) {
@@ -209,5 +226,215 @@ describe("gateway routes", () => {
     expect(blocked.statusCode).toBe(429);
     expect(blocked.json().error.code).toBe("RATE_LIMIT_EXCEEDED");
     expect(blocked.headers["x-ratelimit-remaining"]).toBe("0");
+  });
+
+  it("streams SSE chunks, parses final usage chunk for real tokens/cost, and logs once", async () => {
+    const { deps, enqueueUsageLog, chatCompletionStream } = createTestDeps();
+    deps.resolveRoutingTargets = async () => [PRICED_STREAM_MODEL];
+
+    chatCompletionStream.mockResolvedValue(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          // Split across chunk boundary to verify streaming SSE line buffering
+          controller.enqueue(
+            encodeSse([
+              'data: {"id":"chatcmpl_s1","choices":[{"index":0,"delta":{"content":"Hello "}}]}\n\n',
+              'data: {"id":"chatcmpl_s1","choices":[{"index":0,"del',
+            ]),
+          );
+          controller.enqueue(
+            encodeSse([
+              'ta":{"content":"world"}}]}\n\n',
+              'data: {"id":"chatcmpl_s1","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}}\n\n',
+              "data: [DONE]\n\n",
+            ]),
+          );
+          controller.close();
+        },
+      }),
+    );
+
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+      payload: {
+        model: PRICED_STREAM_MODEL.slug,
+        messages: [{ role: "user", content: "Say hello world" }],
+        stream: true,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("text/event-stream");
+    expect(response.body).toContain("data: [DONE]");
+    expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    expect(enqueueUsageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusCode: 200,
+        isStream: true,
+        promptTokens: 20,
+        completionTokens: 10,
+        totalTokens: 30,
+        costUsd: "0.000040",
+        usageEstimated: false,
+        errorCode: null,
+      }),
+    );
+  });
+
+  it("logs 502 UPSTREAM_STREAM_ERROR with estimated usage once when provider fails mid-stream", async () => {
+    const { deps, enqueueUsageLog, chatCompletionStream } = createTestDeps();
+    deps.resolveRoutingTargets = async () => [PRICED_STREAM_MODEL];
+
+    let readCount = 0;
+    chatCompletionStream.mockResolvedValue(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          readCount += 1;
+          if (readCount === 1) {
+            controller.enqueue(
+              encodeSse([
+                'data: {"id":"chatcmpl_s2","choices":[{"index":0,"delta":{"content":"Partial answer before crash"}}]}\n\n',
+              ]),
+            );
+            return;
+          }
+          controller.error(new Error("Upstream connection reset"));
+        },
+      }),
+    );
+
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+    const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+
+    const received = await new Promise<string>((resolve) => {
+      const chunks: Buffer[] = [];
+      const req = http.request(
+        `${baseUrl}/v1/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${RAW_KEY}`,
+            "content-type": "application/json",
+          },
+        },
+        (res) => {
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+          res.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+          res.on("error", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        },
+      );
+      req.on("error", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      req.write(
+        JSON.stringify({
+          model: PRICED_STREAM_MODEL.slug,
+          messages: [{ role: "user", content: "Explain backpressure in detail" }],
+          stream: true,
+        }),
+      );
+      req.end();
+    });
+
+    await vi.waitFor(() => {
+      expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    });
+
+    expect(received).toContain("Partial answer before crash");
+    const loggedJob = enqueueUsageLog.mock.calls[0]![0];
+    expect(loggedJob).toMatchObject({
+      statusCode: 502,
+      isStream: true,
+      errorCode: "UPSTREAM_STREAM_ERROR",
+      usageEstimated: true,
+    });
+    expect(loggedJob.promptTokens).toBeGreaterThan(0);
+    expect(loggedJob.completionTokens).toBeGreaterThan(0);
+    expect(loggedJob.totalTokens).toBe(
+      loggedJob.promptTokens + loggedJob.completionTokens,
+    );
+    expect(Number(loggedJob.costUsd)).toBeGreaterThan(0);
+  });
+
+  it("cancels upstream work and logs 499 CLIENT_DISCONNECTED with estimated usage once when client disconnects", async () => {
+    const { deps, enqueueUsageLog, chatCompletionStream } = createTestDeps();
+    deps.resolveRoutingTargets = async () => [PRICED_STREAM_MODEL];
+
+    let upstreamSignal: AbortSignal | undefined;
+    let streamCancelled = false;
+
+    chatCompletionStream.mockImplementation(async (_req, signal?: AbortSignal) => {
+      upstreamSignal = signal;
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encodeSse([
+              'data: {"id":"chatcmpl_s3","choices":[{"index":0,"delta":{"content":"First chunk before hangup"}}]}\n\n',
+            ]),
+          );
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      });
+    });
+
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+    const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request(
+        `${baseUrl}/v1/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${RAW_KEY}`,
+            "content-type": "application/json",
+          },
+        },
+        (res) => {
+          res.once("data", () => {
+            req.destroy();
+            resolve();
+          });
+        },
+      );
+      req.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "ECONNRESET") {
+          resolve();
+          return;
+        }
+        reject(err);
+      });
+      req.write(
+        JSON.stringify({
+          model: PRICED_STREAM_MODEL.slug,
+          messages: [{ role: "user", content: "Write a very long story" }],
+          stream: true,
+        }),
+      );
+      req.end();
+    });
+
+    await vi.waitFor(() => {
+      expect(enqueueUsageLog).toHaveBeenCalledTimes(1);
+    });
+
+    expect(upstreamSignal?.aborted).toBe(true);
+    expect(streamCancelled).toBe(true);
+
+    const loggedJob = enqueueUsageLog.mock.calls[0]![0];
+    expect(loggedJob).toMatchObject({
+      statusCode: 499,
+      isStream: true,
+      errorCode: "CLIENT_DISCONNECTED",
+      usageEstimated: true,
+    });
+    expect(loggedJob.promptTokens).toBeGreaterThan(0);
+    expect(loggedJob.completionTokens).toBeGreaterThan(0);
+    expect(Number(loggedJob.costUsd)).toBeGreaterThan(0);
   });
 });

@@ -43,8 +43,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
   async chatCompletionStream(
     request: ChatCompletionRequest,
+    signal?: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
-    const response = await this.sendRequest(request, true);
+    const response = await this.sendRequest(request, true, signal);
     if (!response.body) {
       throw new AppError(
         502,
@@ -58,6 +59,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private async sendRequest(
     request: ChatCompletionRequest,
     stream: boolean,
+    externalSignal?: AbortSignal,
   ): Promise<Response> {
     if (
       this.allowedModelSuffix &&
@@ -69,6 +71,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         `Provider ${this.name} only allows models ending in "${this.allowedModelSuffix}".`,
       );
     }
+
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, timeoutSignal])
+      : timeoutSignal;
 
     const url = `${this.baseUrl}/chat/completions`;
     const response = await this.fetchFn(url, {
@@ -88,8 +95,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
           ? { max_tokens: request.max_tokens }
           : {}),
         stream,
+        ...(stream ? { stream_options: { include_usage: true } } : {}),
       }),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal,
     });
 
     if (!response.ok) {

@@ -119,8 +119,9 @@ describe("usage & logs screen", () => {
                 statusCode: 502,
                 cacheHit: false,
                 fallbackUsed: true,
-                totalTokens: 0,
-                costUsd: "0.000000",
+                totalTokens: 24,
+                costUsd: "0.000018",
+                usageEstimated: true,
                 latencyMs: 940,
                 createdAt: "2026-12-27T23:00:00.000Z",
               },
@@ -170,6 +171,8 @@ describe("usage & logs screen", () => {
     expect(await screen.findByText("req_second_page")).toBeInTheDocument();
     expect(screen.getByText("Fallback")).toBeInTheDocument();
     expect(screen.getByText(/gemini-3.5-flash-lite/)).toBeInTheDocument();
+    expect(screen.getByText("~24")).toBeInTheDocument();
+    expect(screen.getByText("~$0.000018")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Previous" }));
     expect(await screen.findByText("req_first_page")).toBeInTheDocument();

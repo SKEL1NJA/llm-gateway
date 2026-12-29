@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import type { PrismaClient } from "@prisma/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
+import { createUsageRepository } from "../src/repositories/usage.repository.js";
 import type { UsageDeps } from "../src/routes/usage.js";
 
 function createTestUsageDeps(): UsageDeps {
@@ -173,5 +175,90 @@ describe("usage routes", () => {
     });
 
     expect(response.statusCode).toBe(403);
+  });
+});
+
+describe("usage repository error-rate & estimated usage handling", () => {
+  it("excludes 499 client disconnects from summary error count", async () => {
+    const aggregate = vi.fn().mockResolvedValue({
+      _count: { _all: 10 },
+      _sum: { totalTokens: 500, costUsd: "0.001000" },
+      _avg: { latencyMs: 120 },
+    });
+    const count = vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+
+    const repo = createUsageRepository({
+      requestLog: { aggregate, count },
+    } as unknown as PrismaClient);
+
+    const summary = await repo.getSummary({
+      projectId: "proj_1",
+      from: new Date("2026-12-20T00:00:00.000Z"),
+      to: new Date("2026-12-27T00:00:00.000Z"),
+    });
+
+    expect(summary.errorRate).toBe(0.1);
+    expect(count).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          statusCode: { gte: 400, not: 499 },
+        }),
+      }),
+    );
+  });
+
+  it("excludes 499 from timeseries SQL error filter and returns usageEstimated on logs", async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        id: "log_1",
+        requestId: "req_1",
+        apiKeyId: "key_1",
+        requestedModel: "llama-3.3-70b-versatile",
+        servedModel: { slug: "llama-3.3-70b-versatile" },
+        statusCode: 499,
+        isStream: true,
+        cacheHit: false,
+        fallbackUsed: false,
+        totalTokens: 45,
+        costUsd: "0.000030",
+        usageEstimated: true,
+        latencyMs: 210,
+        errorCode: "CLIENT_DISCONNECTED",
+        createdAt: new Date("2026-12-27T00:00:00.000Z"),
+      },
+    ]);
+
+    const repo = createUsageRepository({
+      $queryRaw: queryRaw,
+      requestLog: { findMany },
+    } as unknown as PrismaClient);
+
+    await repo.getTimeseries({
+      projectId: "proj_1",
+      from: new Date("2026-12-26T00:00:00.000Z"),
+      to: new Date("2026-12-27T00:00:00.000Z"),
+      interval: "day",
+    });
+
+    const sqlStrings = (queryRaw.mock.calls[0]![0] as TemplateStringsArray).join(" ");
+    expect(sqlStrings).toContain("499");
+
+    const logs = await repo.getLogs({
+      projectId: "proj_1",
+      from: new Date("2026-12-26T00:00:00.000Z"),
+      to: new Date("2026-12-27T00:00:00.000Z"),
+      limit: 10,
+    });
+
+    expect(logs.data[0]?.usageEstimated).toBe(true);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          usageEstimated: true,
+        }),
+      }),
+    );
   });
 });
