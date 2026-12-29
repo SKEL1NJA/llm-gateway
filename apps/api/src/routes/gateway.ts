@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyBaseLogger, FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { hashApiKey } from "../lib/api-key.js";
 import { AppError } from "../lib/errors.js";
@@ -51,6 +51,7 @@ export interface GatewayDeps {
   rateLimitStore: RateLimitStore;
   cacheStore: CacheStore;
   enqueueUsageLog: (job: UsageLogJob) => Promise<void>;
+  saveUsageLogFallback?: (job: UsageLogJob) => Promise<void>;
 }
 
 const chatCompletionBodySchema = z.object({
@@ -83,6 +84,34 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
   app,
   { deps },
 ) => {
+  function dispatchUsageLog(log: FastifyBaseLogger, job: UsageLogJob): void {
+    void Promise.resolve()
+      .then(() => deps.enqueueUsageLog(job))
+      .catch(async (enqueueErr: unknown) => {
+        log.error(
+          {
+            err: enqueueErr,
+            requestId: job.requestId,
+            projectId: job.projectId,
+          },
+          "failed to enqueue usage log; attempting direct database fallback",
+        );
+
+        if (!deps.saveUsageLogFallback) {
+          return;
+        }
+
+        try {
+          await deps.saveUsageLogFallback(job);
+        } catch (fallbackErr: unknown) {
+          log.error(
+            { err: fallbackErr, usageLog: job },
+            "direct usage log fallback write failed",
+          );
+        }
+      });
+  }
+
   async function authenticate(authHeader: string | undefined) {
     const rawKey = extractBearerToken(authHeader);
     const keyHash = hashApiKey(rawKey);
@@ -146,7 +175,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
         reply.header("X-Cache", "HIT");
         reply.header("X-Served-Model", cached.model);
 
-        void deps.enqueueUsageLog({
+        dispatchUsageLog(request.log, {
           requestId: request.id,
           projectId: apiKey.projectId,
           apiKeyId: apiKey.id,
@@ -295,7 +324,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
             outputCostPer1m: streamOutcome.target.outputCostPer1m,
           });
 
-          void deps.enqueueUsageLog({
+          dispatchUsageLog(request.log, {
             requestId: request.id,
             projectId: apiKey.projectId,
             apiKeyId: apiKey.id,
@@ -345,7 +374,7 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
 
     reply.header("X-Served-Model", outcome.target.slug);
 
-    void deps.enqueueUsageLog({
+    dispatchUsageLog(request.log, {
       requestId: request.id,
       projectId: apiKey.projectId,
       apiKeyId: apiKey.id,

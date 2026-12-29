@@ -74,6 +74,9 @@ async function start() {
       enqueueUsageLog: async (job) => {
         await usageLogQueue.add("log", job);
       },
+      saveUsageLogFallback: async (job) => {
+        await saveRequestLog(prisma, job);
+      },
     },
     management: {
       getSessionUserId,
@@ -97,6 +100,19 @@ async function start() {
       getLogs: usageRepo.getLogs,
       getTimeseries: usageRepo.getTimeseries,
     },
+  });
+
+  usageLogQueue.on("error", (err) => {
+    app.log.error({ err }, "usage log queue error");
+  });
+  usageLogWorker.on("failed", (job, err) => {
+    app.log.error(
+      { err, jobId: job?.id, requestId: job?.data.requestId },
+      "usage log worker job failed",
+    );
+  });
+  usageLogWorker.on("error", (err) => {
+    app.log.error({ err }, "usage log worker error");
   });
 
   app.log.info(

@@ -45,12 +45,14 @@ function encodeSse(lines: string[]): Uint8Array {
 function createTestDeps(rateLimitRpm = 60): {
   deps: GatewayDeps;
   enqueueUsageLog: ReturnType<typeof vi.fn>;
+  saveUsageLogFallback: ReturnType<typeof vi.fn>;
   chatCompletion: ReturnType<typeof vi.fn>;
   chatCompletionStream: ReturnType<typeof vi.fn>;
 } {
   const counts = new Map<string, number>();
   const cache = new Map<string, string>();
   const enqueueUsageLog = vi.fn().mockResolvedValue(undefined);
+  const saveUsageLogFallback = vi.fn().mockResolvedValue(undefined);
   const chatCompletion = vi.fn().mockResolvedValue(sampleCompletion);
   const chatCompletionStream = vi.fn();
   const provider: LlmProvider = {
@@ -61,6 +63,7 @@ function createTestDeps(rateLimitRpm = 60): {
 
   return {
     enqueueUsageLog,
+    saveUsageLogFallback,
     chatCompletion,
     chatCompletionStream,
     deps: {
@@ -92,6 +95,7 @@ function createTestDeps(rateLimitRpm = 60): {
         },
       },
       enqueueUsageLog,
+      saveUsageLogFallback,
     },
   };
 }
@@ -436,5 +440,105 @@ describe("gateway routes", () => {
     expect(loggedJob.promptTokens).toBeGreaterThan(0);
     expect(loggedJob.completionTokens).toBeGreaterThan(0);
     expect(Number(loggedJob.costUsd)).toBeGreaterThan(0);
+  });
+
+  it("handles queue rejections without unhandled rejections and falls back to direct DB persistence across normal, cached, and streamed completions", async () => {
+    const {
+      deps,
+      enqueueUsageLog,
+      saveUsageLogFallback,
+      chatCompletionStream,
+    } = createTestDeps();
+
+    enqueueUsageLog.mockRejectedValue(new Error("Redis ECONNREFUSED"));
+    chatCompletionStream.mockResolvedValue(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encodeSse([
+              'data: {"id":"chatcmpl_fb","choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n',
+              'data: {"id":"chatcmpl_fb","choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}\n\n',
+              "data: [DONE]\n\n",
+            ]),
+          );
+          controller.close();
+        },
+      }),
+    );
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      app = await buildApp({ logLevel: "silent", gateway: deps });
+
+      const payload = {
+        model: TEST_MODEL.slug,
+        messages: [{ role: "user", content: "Fallback log test" }],
+      };
+
+      // 1. Normal completion (cache MISS)
+      const missRes = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${RAW_KEY}` },
+        payload,
+      });
+      expect(missRes.statusCode).toBe(200);
+      expect(missRes.headers["x-cache"]).toBe("MISS");
+
+      // 2. Cache HIT
+      const hitRes = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${RAW_KEY}` },
+        payload,
+      });
+      expect(hitRes.statusCode).toBe(200);
+      expect(hitRes.headers["x-cache"]).toBe("HIT");
+
+      // 3. Stream completion
+      const streamRes = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${RAW_KEY}` },
+        payload: { ...payload, stream: true },
+      });
+      expect(streamRes.statusCode).toBe(200);
+
+      // 4. Even if direct fallback ALSO rejects, no unhandled rejection escapes
+      saveUsageLogFallback.mockRejectedValueOnce(new Error("Postgres down too"));
+      const bothDownRes = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${RAW_KEY}` },
+        payload,
+      });
+      expect(bothDownRes.statusCode).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(saveUsageLogFallback).toHaveBeenCalledTimes(4);
+      });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(unhandled).toHaveLength(0);
+      expect(saveUsageLogFallback).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ cacheHit: false, isStream: false }),
+      );
+      expect(saveUsageLogFallback).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ cacheHit: true, isStream: false }),
+      );
+      expect(saveUsageLogFallback).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({ cacheHit: false, isStream: true, totalTokens: 10 }),
+      );
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
