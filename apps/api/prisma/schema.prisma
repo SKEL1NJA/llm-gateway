@@ -22,6 +22,7 @@ model Project {
   id           String        @id @default(uuid()) @db.Uuid
   ownerId      String        @map("owner_id") @db.Uuid
   name         String        @db.VarChar(120)
+  archivedAt   DateTime?     @map("archived_at") @db.Timestamptz
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz
   owner        User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
@@ -100,7 +101,7 @@ model RequestLog {
   latencyMs        Int      @map("latency_ms")
   errorCode        String?  @map("error_code") @db.VarChar(80)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
-  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
   apiKey           ApiKey   @relation(fields: [apiKeyId], references: [id], onDelete: Restrict)
   servedModel      Model?   @relation(fields: [servedModelId], references: [id], onDelete: SetNull)
 

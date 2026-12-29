@@ -84,7 +84,7 @@ async function start() {
       createProject: managementRepo.createProject,
       findProject: managementRepo.findProject,
       updateProject: managementRepo.updateProject,
-      deleteProject: managementRepo.deleteProject,
+      archiveProject: managementRepo.archiveProject,
       listApiKeys: managementRepo.listApiKeys,
       createApiKey: managementRepo.createApiKey,
       revokeApiKey: managementRepo.revokeApiKey,

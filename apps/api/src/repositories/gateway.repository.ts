@@ -27,9 +27,19 @@ export function createGatewayRepository(prisma: PrismaClient) {
           projectId: true,
           rateLimitRpm: true,
           revokedAt: true,
+          project: { select: { archivedAt: true } },
         },
       });
-      return record;
+      if (!record) {
+        return null;
+      }
+      return {
+        id: record.id,
+        projectId: record.projectId,
+        rateLimitRpm: record.rateLimitRpm,
+        revokedAt: record.revokedAt,
+        projectArchivedAt: record.project.archivedAt,
+      };
     },
 
     async listEnabledModels(): Promise<GatewayModel[]> {

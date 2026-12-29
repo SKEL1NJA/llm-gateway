@@ -32,7 +32,7 @@ export function createManagementRepository(prisma: PrismaClient) {
 
     async listProjects(ownerId: string): Promise<ProjectRecord[]> {
       return prisma.project.findMany({
-        where: { ownerId },
+        where: { ownerId, archivedAt: null },
         orderBy: { createdAt: "desc" },
         select: { id: true, ownerId: true, name: true, createdAt: true },
       });
@@ -46,10 +46,25 @@ export function createManagementRepository(prisma: PrismaClient) {
     },
 
     async findProject(projectId: string): Promise<ProjectRecord | null> {
-      return prisma.project.findUnique({
+      const record = await prisma.project.findUnique({
         where: { id: projectId },
-        select: { id: true, ownerId: true, name: true, createdAt: true },
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+          createdAt: true,
+          archivedAt: true,
+        },
       });
+      if (!record || record.archivedAt !== null) {
+        return null;
+      }
+      return {
+        id: record.id,
+        ownerId: record.ownerId,
+        name: record.name,
+        createdAt: record.createdAt,
+      };
     },
 
     async updateProject(projectId: string, name: string): Promise<ProjectRecord> {
@@ -60,10 +75,17 @@ export function createManagementRepository(prisma: PrismaClient) {
       });
     },
 
-    async deleteProject(projectId: string): Promise<void> {
+    async archiveProject(projectId: string): Promise<void> {
+      const now = new Date();
       await prisma.$transaction([
-        prisma.requestLog.deleteMany({ where: { projectId } }),
-        prisma.project.delete({ where: { id: projectId } }),
+        prisma.project.update({
+          where: { id: projectId },
+          data: { archivedAt: now },
+        }),
+        prisma.apiKey.updateMany({
+          where: { projectId, revokedAt: null },
+          data: { revokedAt: now },
+        }),
       ]);
     },
 

@@ -108,7 +108,7 @@ describe("projects screen", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("renames and deletes a project with exact-name confirmation", async () => {
+  it("renames and archives a project with exact-name confirmation", async () => {
     document.cookie = "lgw_csrf=csrf_123; path=/";
     let projects = [
       {
@@ -152,17 +152,17 @@ describe("projects screen", () => {
 
     expect(await screen.findByRole("link", { name: "core-gateway" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Delete core-gateway" }));
-    const deleteDialog = screen.getByRole("dialog", { name: "Delete project" });
-    const deleteButton = within(deleteDialog).getByRole("button", { name: "Delete project" });
-    expect(deleteButton).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Archive core-gateway" }));
+    const archiveDialog = screen.getByRole("dialog", { name: "Archive project" });
+    const archiveButton = within(archiveDialog).getByRole("button", { name: "Archive project" });
+    expect(archiveButton).toBeDisabled();
 
     await user.type(
-      within(deleteDialog).getByLabelText('Type "core-gateway" to confirm'),
+      within(archiveDialog).getByLabelText('Type "core-gateway" to confirm'),
       "core-gateway",
     );
-    expect(deleteButton).toBeEnabled();
-    await user.click(deleteButton);
+    expect(archiveButton).toBeEnabled();
+    await user.click(archiveButton);
 
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
   });

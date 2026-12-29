@@ -30,6 +30,7 @@ export interface AuthenticatedApiKey {
   projectId: string;
   rateLimitRpm: number;
   revokedAt: Date | null;
+  projectArchivedAt?: Date | null;
 }
 
 export interface GatewayModel {
@@ -117,7 +118,12 @@ export const gatewayRoutes: FastifyPluginAsync<{ deps: GatewayDeps }> = async (
     const keyHash = hashApiKey(rawKey);
     const apiKey = await deps.findApiKeyByHash(keyHash);
 
-    if (!apiKey || apiKey.revokedAt !== null) {
+    if (
+      !apiKey ||
+      apiKey.revokedAt !== null ||
+      (apiKey.projectArchivedAt !== undefined &&
+        apiKey.projectArchivedAt !== null)
+    ) {
       throw new AppError(401, "UNAUTHORIZED", "Invalid or revoked API key.");
     }
 

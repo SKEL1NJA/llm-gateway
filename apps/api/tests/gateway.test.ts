@@ -120,6 +120,27 @@ describe("gateway routes", () => {
     expect(response.json().error.code).toBe("UNAUTHORIZED");
   });
 
+  it("rejects API keys belonging to an archived project", async () => {
+    const { deps } = createTestDeps();
+    deps.findApiKeyByHash = async () => ({
+      id: "key_archived",
+      projectId: "proj_archived",
+      rateLimitRpm: 60,
+      revokedAt: null,
+      projectArchivedAt: new Date(),
+    });
+    app = await buildApp({ logLevel: "silent", gateway: deps });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/models",
+      headers: { authorization: `Bearer ${RAW_KEY}` },
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe("UNAUTHORIZED");
+  });
+
   it("lists enabled models with a valid API key", async () => {
     const { deps } = createTestDeps();
     app = await buildApp({ logLevel: "silent", gateway: deps });

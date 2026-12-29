@@ -46,7 +46,7 @@ export interface ManagementDeps {
   createProject: (ownerId: string, name: string) => Promise<ProjectRecord>;
   findProject: (projectId: string) => Promise<ProjectRecord | null>;
   updateProject?: (projectId: string, name: string) => Promise<ProjectRecord>;
-  deleteProject: (projectId: string) => Promise<void>;
+  archiveProject: (projectId: string) => Promise<void>;
   listApiKeys: (projectId: string) => Promise<ApiKeyRecord[]>;
   createApiKey: (input: {
     projectId: string;
@@ -166,7 +166,7 @@ export const managementRoutes: FastifyPluginAsync<{
     async (request, reply) => {
       const userId = await requireUser(request.cookies[SESSION_COOKIE]);
       await requireOwnedProject(userId, request.params.projectId);
-      await deps.deleteProject(request.params.projectId);
+      await deps.archiveProject(request.params.projectId);
       return reply.code(204).send();
     },
   );

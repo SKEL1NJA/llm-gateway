@@ -36,8 +36,12 @@ Groups API keys, routing rules, and usage logs together (e.g. "My Chatbot" vs "I
 | `id` | `UUID` (PK) | Default generated UUID |
 | `owner_id` | `UUID` (FK -> `users.id`) | Indexed |
 | `name` | `VARCHAR(120)` | e.g. `demo-app` |
+| `archived_at` | `TIMESTAMPTZ` | Nullable; when set, the project is archived and hidden from active dashboard views |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |
 | `updated_at` | `TIMESTAMPTZ` | Auto-updated |
+
+**Why we archive projects instead of deleting them:**
+`request_logs.project_id` uses `ON DELETE RESTRICT` so historical billing and audit logs cannot be wiped out. Archiving (`archived_at = now()`) immediately revokes all active API keys in the project while preserving its request history.
 
 ### 3. `api_keys`
 Gateway API keys that client apps send in `Authorization: Bearer lgw_...`.

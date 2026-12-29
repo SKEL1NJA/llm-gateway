@@ -10,7 +10,7 @@ export function createUsageRepository(prisma: PrismaClient) {
   return {
     async isProjectOwner(userId: string, projectId: string): Promise<boolean> {
       const project = await prisma.project.findFirst({
-        where: { id: projectId, ownerId: userId },
+        where: { id: projectId, ownerId: userId, archivedAt: null },
         select: { id: true },
       });
       return project !== null;

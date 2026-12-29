@@ -152,11 +152,11 @@ CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers a
 ### Projects
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/v1/projects` | List user's projects |
+| `GET` | `/v1/projects` | List user's active (unarchived) projects |
 | `POST` | `/v1/projects` | Create project (`name`) |
-| `GET` | `/v1/projects/:projectId` | Get one project |
-| `PATCH` | `/v1/projects/:projectId` | Rename project |
-| `DELETE` | `/v1/projects/:projectId` | Delete project |
+| `GET` | `/v1/projects/:projectId` | Get one active project (`404` once archived) |
+| `PATCH` | `/v1/projects/:projectId` | Rename active project |
+| `DELETE` | `/v1/projects/:projectId` | Archive project (`archived_at = now()`) and revoke its active API keys while preserving `request_logs` (`204`) |
 
 ### API Keys
 | Method | Path | Purpose |
