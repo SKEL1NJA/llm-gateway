@@ -26,10 +26,36 @@ export function createGatewayRepository(prisma: PrismaClient) {
           id: true,
           projectId: true,
           rateLimitRpm: true,
+          monthlyBudgetUsd: true,
           revokedAt: true,
+          project: { select: { archivedAt: true } },
         },
       });
-      return record;
+      if (!record) {
+        return null;
+      }
+      return {
+        id: record.id,
+        projectId: record.projectId,
+        rateLimitRpm: record.rateLimitRpm,
+        monthlyBudgetUsd: record.monthlyBudgetUsd?.toString() ?? null,
+        revokedAt: record.revokedAt,
+        projectArchivedAt: record.project.archivedAt,
+      };
+    },
+
+    async getApiKeyMonthlySpendUsd(
+      apiKeyId: string,
+      monthStart: Date,
+    ): Promise<string> {
+      const agg = await prisma.requestLog.aggregate({
+        where: {
+          apiKeyId,
+          createdAt: { gte: monthStart },
+        },
+        _sum: { costUsd: true },
+      });
+      return (agg._sum.costUsd ?? 0).toString();
     },
 
     async listEnabledModels(): Promise<GatewayModel[]> {

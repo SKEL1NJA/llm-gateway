@@ -6,6 +6,7 @@ export interface CacheStore {
 }
 
 export interface CacheKeyInput {
+  projectId: string;
   model: string;
   messages: Array<{ role: string; content: string }>;
   temperature?: number;
@@ -16,6 +17,7 @@ const DEFAULT_TTL_SECONDS = 300;
 
 export function buildCacheKey(input: CacheKeyInput): string {
   const normalized = JSON.stringify({
+    projectId: input.projectId,
     model: input.model,
     messages: input.messages,
     temperature: input.temperature ?? null,

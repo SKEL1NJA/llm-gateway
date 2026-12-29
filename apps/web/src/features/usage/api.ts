@@ -32,6 +32,7 @@ export interface UsageLogEntry {
   fallbackUsed: boolean;
   totalTokens: number;
   costUsd: string;
+  usageEstimated?: boolean;
   latencyMs: number;
   errorCode?: string | null;
   createdAt: string;

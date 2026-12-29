@@ -453,7 +453,13 @@ export function UsagePage() {
                   </thead>
                   <tbody className="divide-y divide-neutral-200">
                     {logsQuery.data.data.map((entry) => {
-                      const isErrorStatus = entry.statusCode >= 400;
+                      const isClientDisconnect = entry.statusCode === 499;
+                      const isErrorStatus = entry.statusCode >= 400 && !isClientDisconnect;
+                      const statusTone = isErrorStatus
+                        ? "danger"
+                        : isClientDisconnect
+                          ? "neutral"
+                          : "success";
                       const keyLabel =
                         keyNameById.get(entry.apiKeyId) ?? `${entry.apiKeyId.slice(0, 8)}...`;
                       const showServed =
@@ -483,7 +489,7 @@ export function UsagePage() {
                             {keyLabel}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3">
-                            <Badge tone={isErrorStatus ? "danger" : "success"}>
+                            <Badge tone={statusTone}>
                               {entry.statusCode}
                             </Badge>
                           </td>
@@ -494,10 +500,18 @@ export function UsagePage() {
                               <span className="font-mono text-xs text-neutral-400">MISS</span>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-800">
+                          <td
+                            className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-800"
+                            title={entry.usageEstimated ? "Estimated usage" : undefined}
+                          >
+                            {entry.usageEstimated ? "~" : ""}
                             {entry.totalTokens.toLocaleString()}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-800">
+                          <td
+                            className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-800"
+                            title={entry.usageEstimated ? "Estimated usage" : undefined}
+                          >
+                            {entry.usageEstimated ? "~" : ""}
                             {formatCost(entry.costUsd)}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-neutral-600">

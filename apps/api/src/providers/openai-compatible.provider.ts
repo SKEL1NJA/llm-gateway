@@ -10,6 +10,7 @@ export interface OpenAiCompatibleProviderConfig {
   baseUrl: string;
   apiKey: string;
   allowedModelSuffix?: string;
+  includeUsageInStream?: boolean;
   timeoutMs?: number;
   extraHeaders?: Record<string, string>;
   fetchFn?: typeof fetch;
@@ -20,6 +21,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly allowedModelSuffix?: string;
+  private readonly includeUsageInStream: boolean;
   private readonly timeoutMs: number;
   private readonly extraHeaders: Record<string, string>;
   private readonly fetchFn: typeof fetch;
@@ -29,6 +31,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
     this.apiKey = config.apiKey;
     this.allowedModelSuffix = config.allowedModelSuffix;
+    this.includeUsageInStream = config.includeUsageInStream ?? false;
     this.timeoutMs = config.timeoutMs ?? 30_000;
     this.extraHeaders = config.extraHeaders ?? {};
     this.fetchFn = config.fetchFn ?? fetch;
@@ -43,8 +46,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
   async chatCompletionStream(
     request: ChatCompletionRequest,
+    signal?: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
-    const response = await this.sendRequest(request, true);
+    const response = await this.sendRequest(request, true, signal);
     if (!response.body) {
       throw new AppError(
         502,
@@ -58,6 +62,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private async sendRequest(
     request: ChatCompletionRequest,
     stream: boolean,
+    externalSignal?: AbortSignal,
   ): Promise<Response> {
     if (
       this.allowedModelSuffix &&
@@ -69,6 +74,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         `Provider ${this.name} only allows models ending in "${this.allowedModelSuffix}".`,
       );
     }
+
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, timeoutSignal])
+      : timeoutSignal;
 
     const url = `${this.baseUrl}/chat/completions`;
     const response = await this.fetchFn(url, {
@@ -88,8 +98,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
           ? { max_tokens: request.max_tokens }
           : {}),
         stream,
+        ...(stream && this.includeUsageInStream
+          ? { stream_options: { include_usage: true } }
+          : {}),
       }),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal,
     });
 
     if (!response.ok) {

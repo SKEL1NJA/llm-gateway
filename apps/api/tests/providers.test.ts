@@ -87,6 +87,82 @@ describe("OpenAiCompatibleProvider", () => {
       }),
     ).rejects.toThrow(AppError);
   });
+
+  it("sends stream_options.include_usage on streaming calls when enabled and forwards external abort signal", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let capturedBody: Record<string, unknown> | undefined;
+
+    const fetchFn = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    });
+
+    const provider = new OpenAiCompatibleProvider({
+      name: "groq",
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: "test-key",
+      includeUsageInStream: true,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const abortController = new AbortController();
+    await provider.chatCompletionStream(
+      {
+        model: "llama-3.3-70b-versatile",
+        messages: [{ role: "user", content: "Stream hi" }],
+        stream: true,
+      },
+      abortController.signal,
+    );
+
+    expect(capturedBody).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+    abortController.abort();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it("omits stream_options by default when includeUsageInStream is off", async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+
+    const fetchFn = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    });
+
+    const provider = new OpenAiCompatibleProvider({
+      name: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "test-key",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await provider.chatCompletionStream({
+      model: "meta-llama/llama-3.3-70b-instruct:free",
+      messages: [{ role: "user", content: "Stream hi" }],
+      stream: true,
+    });
+
+    expect(capturedBody).toMatchObject({ stream: true });
+    expect(capturedBody).not.toHaveProperty("stream_options");
+  });
 });
 
 describe("createProviderRegistry", () => {
@@ -106,5 +182,52 @@ describe("createProviderRegistry", () => {
     });
 
     expect(Array.from(withAll.keys())).toEqual(["groq", "openrouter", "gemini"]);
+  });
+
+  it("enables stream_options.include_usage for groq and gemini, and omits it for openrouter", async () => {
+    const bodies = new Map<string, Record<string, unknown>>();
+    const fetchFn = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (url.includes("groq.com")) bodies.set("groq", body);
+      if (url.includes("openrouter.ai")) bodies.set("openrouter", body);
+      if (url.includes("googleapis.com")) bodies.set("gemini", body);
+      return {
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    });
+
+    const registry = createProviderRegistry(
+      {
+        GROQ_API_KEY: "groq-key",
+        OPENROUTER_API_KEY: "or-key",
+        GEMINI_API_KEY: "gem-key",
+      },
+      fetchFn as unknown as typeof fetch,
+    );
+
+    await registry.get("groq")!.chatCompletionStream!({
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    });
+    await registry.get("gemini")!.chatCompletionStream!({
+      model: "gemini-2.5-flash",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    });
+    await registry.get("openrouter")!.chatCompletionStream!({
+      model: "meta-llama/llama-3.3-70b-instruct:free",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    });
+
+    expect(bodies.get("groq")?.stream_options).toEqual({ include_usage: true });
+    expect(bodies.get("gemini")?.stream_options).toEqual({ include_usage: true });
+    expect(bodies.get("openrouter")).not.toHaveProperty("stream_options");
   });
 });

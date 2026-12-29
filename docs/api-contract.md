@@ -36,6 +36,7 @@ Common error codes:
 - `NOT_FOUND` (`404`) — Resource does not exist
 - `CONFLICT` (`409`) — Duplicate email or conflicting rule
 - `RATE_LIMIT_EXCEEDED` (`429`) — Key exceeded its RPM limit
+- `BUDGET_EXCEEDED` (`429`) — Key reached its UTC monthly USD spend budget
 - `UPSTREAM_PROVIDER_ERROR` (`502`) — All primary and fallback providers failed
 - `INTERNAL_ERROR` (`500`) — Unexpected server error (never leaks stack traces)
 
@@ -77,7 +78,7 @@ Lists enabled models available through the gateway.
 ```
 
 ### `POST /v1/chat/completions`
-OpenAI-compatible chat completion endpoint with rate limiting, caching (when `stream: false`), fallback, and async cost logging.
+OpenAI-compatible chat completion endpoint with rate limiting, UTC monthly USD budget enforcement, caching (when `stream: false`), fallback, and async cost logging.
 
 Request body:
 ```json
@@ -120,8 +121,9 @@ Response (`200 OK`, when `stream: false`):
 
 Response (`200 OK`, when `stream: true`):
 - `Content-Type: text/event-stream`
-- Sends `data: {...}\n\n` chunks as tokens arrive
+- Sends `data: {...}\n\n` chunks as tokens arrive (respecting client socket backpressure)
 - Ends with `data: [DONE]\n\n`
+- Logs real token counts and cost from the provider's SSE `usage` chunk (`usageEstimated: false`); if the stream disconnects early (`499` / `CLIENT_DISCONNECTED`) or fails mid-stream (`502` / `UPSTREAM_STREAM_ERROR`) before usage arrives, cancels upstream work and logs estimated tokens and cost (`usageEstimated: true`)
 
 ---
 
@@ -151,11 +153,11 @@ CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers a
 ### Projects
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/v1/projects` | List user's projects |
+| `GET` | `/v1/projects` | List user's active (unarchived) projects |
 | `POST` | `/v1/projects` | Create project (`name`) |
-| `GET` | `/v1/projects/:projectId` | Get one project |
-| `PATCH` | `/v1/projects/:projectId` | Rename project |
-| `DELETE` | `/v1/projects/:projectId` | Delete project |
+| `GET` | `/v1/projects/:projectId` | Get one active project (`404` once archived) |
+| `PATCH` | `/v1/projects/:projectId` | Rename active project |
+| `DELETE` | `/v1/projects/:projectId` | Archive project (`archived_at = now()`) and revoke its active API keys while preserving `request_logs` (`204`) |
 
 ### API Keys
 | Method | Path | Purpose |
@@ -179,13 +181,13 @@ CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers a
 Query parameters supported on all three endpoints:
 - `projectId` (required)
 - `from` / `to` (ISO-8601 UTC dates, defaults to last 7 days)
-- `apiKeyId` (optional filter)
+- `apiKeyId` (optional filter; must belong to the specified `projectId`, otherwise returns `400 VALIDATION_ERROR`)
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate, avg latency |
-| `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`) for Recharts |
-| `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`) |
+| `GET` | `/v1/usage/summary` | Totals: requests, tokens, `costUsd`, cache hit rate, error rate (status `>= 400`, excluding `499` client disconnects), avg latency |
+| `GET` | `/v1/usage/timeseries` | Bucketed chart data (`interval=hour\|day`, `errors` excludes `499`) for Recharts |
+| `GET` | `/v1/usage/logs` | Paginated request logs (`limit`, `cursor`, includes `usageEstimated`) |
 
 ### `GET /v1/usage/timeseries`
 `interval` is `hour` or `day` (default `day`). Buckets are aligned to UTC and every bucket in the range is returned, with zeros for periods that had no traffic. A range may contain at most 1,000 buckets and `from` must be before `to`.

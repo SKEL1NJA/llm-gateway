@@ -201,85 +201,89 @@ export function ApiKeysPage() {
 
       {!isPending && !isError && keys && keys.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-neutral-200 bg-white">
-          <table className="min-w-full divide-y divide-neutral-200 text-left text-sm">
-            <thead className="bg-neutral-50 text-xs font-medium text-neutral-500">
-              <tr>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Name
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Key prefix
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Rate limit
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Budget (USD)
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Status
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Last used
-                </th>
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Created
-                </th>
-                <th scope="col" className="px-4 py-3 text-right font-medium">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200">
-              {keys.map((item) => {
-                const isRevoked = item.revokedAt !== null;
-                return (
-                  <tr
-                    key={item.id}
-                    className={isRevoked ? "bg-neutral-50/60 text-neutral-500" : "hover:bg-neutral-50/70"}
-                  >
-                    <td className="px-4 py-3 font-medium text-neutral-900">{item.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-neutral-600">
-                      {item.keyPrefix}...
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-neutral-700">
-                      {item.rateLimitRpm} RPM
-                    </td>
-                    <td className="px-4 py-3 text-neutral-600">
-                      {formatBudget(item.monthlyBudgetUsd)}
-                    </td>
-                    <td className="px-4 py-3">
-                      {isRevoked ? (
-                        <Badge tone="danger">Revoked</Badge>
-                      ) : (
-                        <Badge tone="success">Active</Badge>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-neutral-600">
-                      {formatDate(item.lastUsedAt, "Never")}
-                    </td>
-                    <td className="px-4 py-3 text-neutral-600">
-                      {formatDate(item.createdAt, "-")}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {!isRevoked && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Revoke ${item.name}`}
-                          className="text-red-700 hover:bg-red-50 hover:text-red-800"
-                          onClick={() => openRevoke(item)}
-                        >
-                          Revoke
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-neutral-200 text-left text-sm">
+              <thead className="bg-neutral-50 text-xs font-medium text-neutral-500">
+                <tr>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Name
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Key prefix
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Rate limit
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Budget (USD)
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Status
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Last used
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium">
+                    Created
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-4 py-3 text-right font-medium">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200">
+                {keys.map((item) => {
+                  const isRevoked = item.revokedAt !== null;
+                  return (
+                    <tr
+                      key={item.id}
+                      className={isRevoked ? "bg-neutral-50/60 text-neutral-500" : "hover:bg-neutral-50/70"}
+                    >
+                      <td className="whitespace-nowrap px-4 py-3 font-medium text-neutral-900">
+                        {item.name}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-neutral-600">
+                        {item.keyPrefix}...
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-neutral-700">
+                        {item.rateLimitRpm} RPM
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-neutral-600">
+                        {formatBudget(item.monthlyBudgetUsd)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {isRevoked ? (
+                          <Badge tone="danger">Revoked</Badge>
+                        ) : (
+                          <Badge tone="success">Active</Badge>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-neutral-600">
+                        {formatDate(item.lastUsedAt, "Never")}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-neutral-600">
+                        {formatDate(item.createdAt, "-")}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        {!isRevoked && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Revoke ${item.name}`}
+                            className="text-red-700 hover:bg-red-50 hover:text-red-800"
+                            onClick={() => openRevoke(item)}
+                          >
+                            Revoke
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -320,7 +324,7 @@ export function ApiKeysPage() {
             placeholder="Leave blank for no cap"
             value={monthlyBudgetUsd}
             onChange={(event) => setMonthlyBudgetUsd(event.target.value)}
-            hint="Recorded on the key for spend tracking (gateway enforcement is not active yet)."
+            hint="Enforced per UTC calendar month; requests return 429 once cumulative spend reaches this cap."
             error={formErrors.monthlyBudgetUsd}
           />
           <div className="flex justify-end gap-2 pt-1">

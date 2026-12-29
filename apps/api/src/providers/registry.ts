@@ -17,6 +17,7 @@ export function createProviderRegistry(
         name: "groq",
         baseUrl: "https://api.groq.com/openai/v1",
         apiKey: env.GROQ_API_KEY,
+        includeUsageInStream: true,
         fetchFn,
       }),
     );
@@ -30,6 +31,7 @@ export function createProviderRegistry(
         baseUrl: "https://openrouter.ai/api/v1",
         apiKey: env.OPENROUTER_API_KEY,
         allowedModelSuffix: ":free",
+        includeUsageInStream: false,
         fetchFn,
       }),
     );
@@ -42,6 +44,7 @@ export function createProviderRegistry(
         name: "gemini",
         baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
         apiKey: env.GEMINI_API_KEY,
+        includeUsageInStream: true,
         fetchFn,
       }),
     );

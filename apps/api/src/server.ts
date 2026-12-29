@@ -74,6 +74,9 @@ async function start() {
       enqueueUsageLog: async (job) => {
         await usageLogQueue.add("log", job);
       },
+      saveUsageLogFallback: async (job) => {
+        await saveRequestLog(prisma, job);
+      },
     },
     management: {
       getSessionUserId,
@@ -81,7 +84,7 @@ async function start() {
       createProject: managementRepo.createProject,
       findProject: managementRepo.findProject,
       updateProject: managementRepo.updateProject,
-      deleteProject: managementRepo.deleteProject,
+      archiveProject: managementRepo.archiveProject,
       listApiKeys: managementRepo.listApiKeys,
       createApiKey: managementRepo.createApiKey,
       revokeApiKey: managementRepo.revokeApiKey,
@@ -93,10 +96,24 @@ async function start() {
     usage: {
       getSessionUserId,
       isProjectOwner: usageRepo.isProjectOwner,
+      isApiKeyInProject: usageRepo.isApiKeyInProject,
       getSummary: usageRepo.getSummary,
       getLogs: usageRepo.getLogs,
       getTimeseries: usageRepo.getTimeseries,
     },
+  });
+
+  usageLogQueue.on("error", (err) => {
+    app.log.error({ err }, "usage log queue error");
+  });
+  usageLogWorker.on("failed", (job, err) => {
+    app.log.error(
+      { err, jobId: job?.id, requestId: job?.data.requestId },
+      "usage log worker job failed",
+    );
+  });
+  usageLogWorker.on("error", (err) => {
+    app.log.error({ err }, "usage log worker error");
   });
 
   app.log.info(

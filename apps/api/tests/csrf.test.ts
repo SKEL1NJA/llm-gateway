@@ -13,7 +13,7 @@ function createDeps(): ManagementDeps {
       createdAt: new Date(),
     }),
     findProject: async () => null,
-    deleteProject: async () => {},
+    archiveProject: async () => {},
     listApiKeys: async () => [],
     createApiKey: async () => {
       throw new Error("not used");

@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import type { PrismaClient } from "@prisma/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { hashPassword, verifyPassword } from "../src/lib/password.js";
+import { createManagementRepository } from "../src/repositories/management.repository.js";
 import type {
   ApiKeyRecord,
   ManagementDeps,
@@ -9,7 +11,7 @@ import type {
 } from "../src/routes/management.js";
 
 function createTestManagementDeps(): ManagementDeps {
-  const projects = new Map<string, ProjectRecord>();
+  const projects = new Map<string, ProjectRecord & { archivedAt: Date | null }>();
   const keys = new Map<string, ApiKeyRecord>();
   let routing: RoutingRuleRecord[] = [];
   let seq = 0;
@@ -18,7 +20,9 @@ function createTestManagementDeps(): ManagementDeps {
     getSessionUserId: async (sessionToken) =>
       sessionToken === "user_1" ? "user_1" : null,
     listProjects: async (ownerId) =>
-      Array.from(projects.values()).filter((p) => p.ownerId === ownerId),
+      Array.from(projects.values())
+        .filter((p) => p.ownerId === ownerId && p.archivedAt === null)
+        .map(({ archivedAt: _a, ...rest }) => rest),
     createProject: async (ownerId, name) => {
       const record: ProjectRecord = {
         id: `proj_${++seq}`,
@@ -26,10 +30,17 @@ function createTestManagementDeps(): ManagementDeps {
         name,
         createdAt: new Date(),
       };
-      projects.set(record.id, record);
+      projects.set(record.id, { ...record, archivedAt: null });
       return record;
     },
-    findProject: async (id) => projects.get(id) ?? null,
+    findProject: async (id) => {
+      const found = projects.get(id);
+      if (!found || found.archivedAt !== null) {
+        return null;
+      }
+      const { archivedAt: _a, ...rest } = found;
+      return rest;
+    },
     updateProject: async (id, name) => {
       const existing = projects.get(id);
       if (!existing) {
@@ -37,10 +48,20 @@ function createTestManagementDeps(): ManagementDeps {
       }
       const updated = { ...existing, name };
       projects.set(id, updated);
-      return updated;
+      const { archivedAt: _a, ...rest } = updated;
+      return rest;
     },
-    deleteProject: async (id) => {
-      projects.delete(id);
+    archiveProject: async (id) => {
+      const existing = projects.get(id);
+      if (existing) {
+        const now = new Date();
+        existing.archivedAt = now;
+        for (const key of keys.values()) {
+          if (key.projectId === id && key.revokedAt === null) {
+            key.revokedAt = now;
+          }
+        }
+      }
     },
     listApiKeys: async (projectId) =>
       Array.from(keys.values()).filter((k) => k.projectId === projectId),
@@ -295,5 +316,70 @@ describe("management routes", () => {
       cookies,
     });
     expect(afterDelete.json().data).toEqual([]);
+  });
+
+  it("archives a project, revokes its active API keys, and preserves request logs", async () => {
+    const projectUpdate = vi.fn().mockResolvedValue({});
+    const apiKeyUpdateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const requestLogDeleteMany = vi.fn();
+    const projectDelete = vi.fn();
+    const projectFindMany = vi.fn().mockResolvedValue([]);
+    const projectFindFirst = vi.fn().mockResolvedValue(null);
+
+    const prisma = {
+      $transaction: vi.fn(async (ops: unknown) => {
+        if (Array.isArray(ops)) {
+          return Promise.all(ops);
+        }
+        if (typeof ops === "function") {
+          return ops(prisma);
+        }
+        return [];
+      }),
+      project: {
+        update: projectUpdate,
+        delete: projectDelete,
+        findMany: projectFindMany,
+        findFirst: projectFindFirst,
+        findUnique: vi.fn().mockResolvedValue({
+          id: "proj_archived",
+          ownerId: "user_1",
+          name: "Old App",
+          createdAt: new Date(),
+          archivedAt: new Date(),
+        }),
+      },
+      apiKey: {
+        updateMany: apiKeyUpdateMany,
+      },
+      requestLog: {
+        deleteMany: requestLogDeleteMany,
+      },
+    } as unknown as PrismaClient;
+
+    const repo = createManagementRepository(prisma);
+
+    await repo.archiveProject("proj_1");
+
+    expect(requestLogDeleteMany).not.toHaveBeenCalled();
+    expect(projectDelete).not.toHaveBeenCalled();
+    expect(projectUpdate).toHaveBeenCalledWith({
+      where: { id: "proj_1" },
+      data: { archivedAt: expect.any(Date) },
+    });
+    expect(apiKeyUpdateMany).toHaveBeenCalledWith({
+      where: { projectId: "proj_1", revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+
+    await repo.listProjects("user_1");
+    expect(projectFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { ownerId: "user_1", archivedAt: null },
+      }),
+    );
+
+    const archivedLookup = await repo.findProject("proj_archived");
+    expect(archivedLookup).toBeNull();
   });
 });

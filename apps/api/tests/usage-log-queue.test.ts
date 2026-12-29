@@ -25,6 +25,7 @@ describe("request-log repository", () => {
       completionTokens: 50,
       totalTokens: 150,
       costUsd: "0.000099",
+      usageEstimated: false,
       latencyMs: 320,
       errorCode: null,
     };

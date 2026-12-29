@@ -16,6 +16,7 @@ export interface UsageLogJob {
   completionTokens: number;
   totalTokens: number;
   costUsd: string;
+  usageEstimated: boolean;
   latencyMs: number;
   errorCode: string | null;
 }

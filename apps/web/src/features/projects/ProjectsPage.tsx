@@ -236,11 +236,11 @@ export function ProjectsPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        aria-label={`Delete ${project.name}`}
+                        aria-label={`Archive ${project.name}`}
                         className="text-red-700 hover:bg-red-50 hover:text-red-800"
                         onClick={() => openDelete(project)}
                       >
-                        Delete
+                        Archive
                       </Button>
                     </div>
                   </td>
@@ -322,14 +322,14 @@ export function ProjectsPage() {
 
       <Modal
         open={deleting !== null}
-        title="Delete project"
-        description="This permanently deletes the project, revokes its API keys, and removes its routing rules and request logs."
+        title="Archive project"
+        description="This archives the project, immediately revokes its active API keys, and hides it from the dashboard while preserving its request history for audit and billing."
         onClose={() => setDeleting(null)}
       >
         {deleting && (
           <form onSubmit={handleDelete} noValidate className="space-y-4">
             {deleteMutation.isError && (
-              <Alert>{errorMessage(deleteMutation.error, "Could not delete project.")}</Alert>
+              <Alert>{errorMessage(deleteMutation.error, "Could not archive project.")}</Alert>
             )}
             <Field
               label={`Type "${deleting.name}" to confirm`}
@@ -353,7 +353,7 @@ export function ProjectsPage() {
                 loading={deleteMutation.isPending}
                 disabled={deleteConfirm !== deleting.name}
               >
-                Delete project
+                Archive project
               </Button>
             </div>
           </form>

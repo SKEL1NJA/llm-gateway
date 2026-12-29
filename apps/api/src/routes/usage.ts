@@ -24,6 +24,7 @@ export interface UsageLogEntry {
   fallbackUsed: boolean;
   totalTokens: number;
   costUsd: string;
+  usageEstimated?: boolean;
   latencyMs: number;
   errorCode?: string | null;
   createdAt: Date;
@@ -32,6 +33,7 @@ export interface UsageLogEntry {
 export interface UsageDeps {
   getSessionUserId: (sessionToken: string | undefined) => Promise<string | null>;
   isProjectOwner: (userId: string, projectId: string) => Promise<boolean>;
+  isApiKeyInProject?: (projectId: string, apiKeyId: string) => Promise<boolean>;
   getSummary: (filter: {
     projectId: string;
     from: Date;
@@ -101,6 +103,7 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
   async function authorize(
     sessionToken: string | undefined,
     projectId: string,
+    apiKeyId?: string,
   ): Promise<void> {
     const userId = await deps.getSessionUserId(sessionToken);
     if (!userId) {
@@ -110,11 +113,25 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
     if (!owns) {
       throw new AppError(403, "FORBIDDEN", "Access to this project is denied.");
     }
+    if (apiKeyId && deps.isApiKeyInProject) {
+      const belongs = await deps.isApiKeyInProject(projectId, apiKeyId);
+      if (!belongs) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "API key does not belong to this project.",
+        );
+      }
+    }
   }
 
   app.get("/v1/usage/summary", async (request) => {
     const query = summaryQuerySchema.parse(request.query);
-    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
+    await authorize(
+      request.cookies[SESSION_COOKIE],
+      query.projectId,
+      query.apiKeyId,
+    );
 
     const { from, to } = resolveRange(query);
 
@@ -130,7 +147,11 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
 
   app.get("/v1/usage/timeseries", async (request) => {
     const query = timeseriesQuerySchema.parse(request.query);
-    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
+    await authorize(
+      request.cookies[SESSION_COOKIE],
+      query.projectId,
+      query.apiKeyId,
+    );
 
     const { from, to } = resolveRange(query);
     const bucketMs = query.interval === "hour" ? DAY_MS / 24 : DAY_MS;
@@ -155,7 +176,11 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageDeps }> = async (
 
   app.get("/v1/usage/logs", async (request) => {
     const query = logsQuerySchema.parse(request.query);
-    await authorize(request.cookies[SESSION_COOKIE], query.projectId);
+    await authorize(
+      request.cookies[SESSION_COOKIE],
+      query.projectId,
+      query.apiKeyId,
+    );
     const { from, to } = resolveRange(query);
 
     return deps.getLogs({

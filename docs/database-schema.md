@@ -36,8 +36,12 @@ Groups API keys, routing rules, and usage logs together (e.g. "My Chatbot" vs "I
 | `id` | `UUID` (PK) | Default generated UUID |
 | `owner_id` | `UUID` (FK -> `users.id`) | Indexed |
 | `name` | `VARCHAR(120)` | e.g. `demo-app` |
+| `archived_at` | `TIMESTAMPTZ` | Nullable; when set, the project is archived and hidden from active dashboard views |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |
 | `updated_at` | `TIMESTAMPTZ` | Auto-updated |
+
+**Why we archive projects instead of deleting them:**
+`request_logs.project_id` uses `ON DELETE RESTRICT` so historical billing and audit logs cannot be wiped out. Archiving (`archived_at = now()`) immediately revokes all active API keys in the project while preserving its request history.
 
 ### 3. `api_keys`
 Gateway API keys that client apps send in `Authorization: Bearer lgw_...`.
@@ -50,7 +54,7 @@ Gateway API keys that client apps send in `Authorization: Bearer lgw_...`.
 | `key_prefix` | `VARCHAR(20)` | Short non-secret preview, e.g. `lgw_live_a1b2` |
 | `key_hash` | `CHAR(64)` | Unique SHA-256 hex hash of the full raw key |
 | `rate_limit_rpm` | `INTEGER` | Requests per minute allowed for this key (default `60`) |
-| `monthly_budget_usd` | `NUMERIC(12, 6)` | Nullable optional soft limit |
+| `monthly_budget_usd` | `NUMERIC(12, 6)` | Nullable optional UTC calendar-month USD cap enforced by the gateway (`429 BUDGET_EXCEEDED`) |
 | `last_used_at` | `TIMESTAMPTZ` | Nullable, updated asynchronously |
 | `revoked_at` | `TIMESTAMPTZ` | Nullable; when set, the key stops working |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |
@@ -105,8 +109,9 @@ Append-only receipt for every LLM request that passes through the gateway. Writt
 | `completion_tokens` | `INTEGER` | Default `0` |
 | `total_tokens` | `INTEGER` | Default `0` |
 | `cost_usd` | `NUMERIC(12, 6)` | Calculated from `models` pricing at request time |
+| `usage_estimated` | `BOOLEAN` | Default `false`; `true` when token usage was estimated (e.g. interrupted stream without a provider usage chunk) |
 | `latency_ms` | `INTEGER` | Total response time in milliseconds |
-| `error_code` | `VARCHAR(80)` | Nullable, e.g. `PROVIDER_TIMEOUT` |
+| `error_code` | `VARCHAR(80)` | Nullable, e.g. `UPSTREAM_STREAM_ERROR`, `CLIENT_DISCONNECTED` |
 | `created_at` | `TIMESTAMPTZ` | Default `now()` |
 
 **Important indexes for dashboard speed:**

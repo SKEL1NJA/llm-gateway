@@ -20,6 +20,7 @@ export async function saveRequestLog(
       completionTokens: job.completionTokens,
       totalTokens: job.totalTokens,
       costUsd: job.costUsd,
+      usageEstimated: job.usageEstimated,
       latencyMs: job.latencyMs,
       errorCode: job.errorCode,
     },

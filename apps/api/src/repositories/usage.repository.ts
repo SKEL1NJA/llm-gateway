@@ -10,10 +10,21 @@ export function createUsageRepository(prisma: PrismaClient) {
   return {
     async isProjectOwner(userId: string, projectId: string): Promise<boolean> {
       const project = await prisma.project.findFirst({
-        where: { id: projectId, ownerId: userId },
+        where: { id: projectId, ownerId: userId, archivedAt: null },
         select: { id: true },
       });
       return project !== null;
+    },
+
+    async isApiKeyInProject(
+      projectId: string,
+      apiKeyId: string,
+    ): Promise<boolean> {
+      const key = await prisma.apiKey.findFirst({
+        where: { id: apiKeyId, projectId },
+        select: { id: true },
+      });
+      return key !== null;
     },
 
     async getSummary(filter: {
@@ -36,7 +47,9 @@ export function createUsageRepository(prisma: PrismaClient) {
           _avg: { latencyMs: true },
         }),
         prisma.requestLog.count({ where: { ...where, cacheHit: true } }),
-        prisma.requestLog.count({ where: { ...where, statusCode: { gte: 400 } } }),
+        prisma.requestLog.count({
+          where: { ...where, statusCode: { gte: 400, not: 499 } },
+        }),
       ]);
 
       const totalRequests = agg._count._all;
@@ -76,7 +89,7 @@ export function createUsageRepository(prisma: PrismaClient) {
           COUNT(r.id)::int AS requests,
           COALESCE(SUM(r.total_tokens), 0)::bigint AS total_tokens,
           COALESCE(SUM(r.cost_usd), 0)::text AS cost_usd,
-          (COUNT(r.id) FILTER (WHERE r.status_code >= 400))::int AS errors,
+          (COUNT(r.id) FILTER (WHERE r.status_code >= 400 AND r.status_code <> 499))::int AS errors,
           (COUNT(r.id) FILTER (WHERE r.cache_hit))::int AS cache_hits
         FROM generate_series(
           date_trunc(${filter.interval}, ${filter.from}::timestamptz AT TIME ZONE 'UTC'),
@@ -132,6 +145,7 @@ export function createUsageRepository(prisma: PrismaClient) {
           fallbackUsed: true,
           totalTokens: true,
           costUsd: true,
+          usageEstimated: true,
           latencyMs: true,
           errorCode: true,
           createdAt: true,

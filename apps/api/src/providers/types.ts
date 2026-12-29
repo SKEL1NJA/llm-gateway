@@ -38,5 +38,6 @@ export interface LlmProvider {
   chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResponse>;
   chatCompletionStream?(
     request: ChatCompletionRequest,
+    signal?: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>>;
 }
