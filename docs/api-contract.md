@@ -181,7 +181,7 @@ CORS: only `CORS_ORIGIN` is allowed, with credentials. Allowed request headers a
 Query parameters supported on all three endpoints:
 - `projectId` (required)
 - `from` / `to` (ISO-8601 UTC dates, defaults to last 7 days)
-- `apiKeyId` (optional filter)
+- `apiKeyId` (optional filter; must belong to the specified `projectId`, otherwise returns `400 VALIDATION_ERROR`)
 
 | Method | Path | Purpose |
 | --- | --- | --- |

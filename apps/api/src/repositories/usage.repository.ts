@@ -16,6 +16,17 @@ export function createUsageRepository(prisma: PrismaClient) {
       return project !== null;
     },
 
+    async isApiKeyInProject(
+      projectId: string,
+      apiKeyId: string,
+    ): Promise<boolean> {
+      const key = await prisma.apiKey.findFirst({
+        where: { id: apiKeyId, projectId },
+        select: { id: true },
+      });
+      return key !== null;
+    },
+
     async getSummary(filter: {
       projectId: string;
       from: Date;

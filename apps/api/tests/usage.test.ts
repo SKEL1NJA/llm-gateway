@@ -10,6 +10,8 @@ function createTestUsageDeps(): UsageDeps {
       sessionToken === "user_1" ? "user_1" : null,
     isProjectOwner: async (userId, projectId) =>
       userId === "user_1" && projectId === "proj_1",
+    isApiKeyInProject: async (projectId, apiKeyId) =>
+      projectId === "proj_1" && apiKeyId === "key_1",
     getSummary: async () => ({
       totalRequests: 42,
       totalTokens: 12_500,
@@ -175,6 +177,23 @@ describe("usage routes", () => {
     });
 
     expect(response.statusCode).toBe(403);
+  });
+
+  it.each([
+    "/v1/usage/summary?projectId=proj_1&apiKeyId=foreign_key",
+    "/v1/usage/timeseries?projectId=proj_1&apiKeyId=foreign_key",
+    "/v1/usage/logs?projectId=proj_1&apiKeyId=foreign_key",
+  ])("rejects apiKeyId outside the project with 400 VALIDATION_ERROR on %s", async (url) => {
+    app = await buildApp({ logLevel: "silent", usage: createTestUsageDeps() });
+
+    const response = await app.inject({
+      method: "GET",
+      url,
+      cookies: { lgw_session: "user_1" },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe("VALIDATION_ERROR");
   });
 });
 

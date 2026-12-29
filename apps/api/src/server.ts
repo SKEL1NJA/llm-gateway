@@ -96,6 +96,7 @@ async function start() {
     usage: {
       getSessionUserId,
       isProjectOwner: usageRepo.isProjectOwner,
+      isApiKeyInProject: usageRepo.isApiKeyInProject,
       getSummary: usageRepo.getSummary,
       getLogs: usageRepo.getLogs,
       getTimeseries: usageRepo.getTimeseries,
