@@ -52,6 +52,7 @@ export function createLoadTestContext({
 
   const sessionCookie = extractCookie(registerRes, "lgw_session");
   const csrfToken = extractCookie(registerRes, "lgw_csrf");
+  http.cookieJar().clear(BASE_URL);
 
   const managementHeaders = {
     "Content-Type": "application/json",
