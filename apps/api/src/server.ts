@@ -29,13 +29,24 @@ async function start() {
   const usageRepo = createUsageRepository(prisma);
 
   const sessionStore = createRedisSessionStore(redis);
+  const rateLimitStore = {
+    async increment(key: string, ttlSeconds: number) {
+      const count = await redis.incr(key);
+      if (count === 1) {
+        await redis.expire(key, ttlSeconds);
+      }
+      return count;
+    },
+  };
   const getSessionUserId = async (sessionToken: string | undefined) =>
     sessionStore.resolve(sessionToken);
 
   const app = await buildApp({
     logLevel: env.LOG_LEVEL,
     prettyLogs: env.NODE_ENV === "development",
+    trustProxy: env.TRUST_PROXY,
     secureCookies: env.NODE_ENV === "production",
+    allowPublicRegistration: env.ALLOW_PUBLIC_REGISTRATION,
     corsOrigin: env.CORS_ORIGIN,
     readiness: {
       checkDatabase: async () => {
@@ -47,6 +58,7 @@ async function start() {
     },
     auth: {
       sessionStore,
+      rateLimitStore,
       findUserByEmail: managementRepo.findUserByEmail,
       findUserById: managementRepo.findUserById,
       createUser: managementRepo.createUser,
@@ -54,15 +66,7 @@ async function start() {
     gateway: {
       ...gatewayRepo,
       providers,
-      rateLimitStore: {
-        async increment(key, ttlSeconds) {
-          const count = await redis.incr(key);
-          if (count === 1) {
-            await redis.expire(key, ttlSeconds);
-          }
-          return count;
-        },
-      },
+      rateLimitStore,
       cacheStore: {
         async get(key) {
           return redis.get(key);

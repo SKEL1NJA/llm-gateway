@@ -16,8 +16,10 @@ import { usageRoutes, type UsageDeps } from "./routes/usage.js";
 export interface BuildAppOptions {
   logLevel?: string;
   prettyLogs?: boolean;
+  trustProxy?: boolean;
   readiness?: ReadinessChecks;
   secureCookies?: boolean;
+  allowPublicRegistration?: boolean;
   corsOrigin?: string;
   auth?: AuthDeps;
   gateway?: GatewayDeps;
@@ -40,6 +42,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   const app = Fastify({
     logger,
+    trustProxy: options.trustProxy ?? false,
     genReqId: (req) => {
       const header = req.headers["x-request-id"];
       if (typeof header === "string" && header.length > 0 && header.length <= 64) {
@@ -68,6 +71,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     await app.register(authRoutes, {
       deps: options.auth,
       secureCookies: options.secureCookies ?? false,
+      allowPublicRegistration: options.allowPublicRegistration ?? true,
     });
   }
 
