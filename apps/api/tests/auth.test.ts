@@ -153,4 +153,55 @@ describe("auth routes", () => {
 
     expect(response.statusCode).toBe(204);
   });
+
+  it("blocks registration when allowPublicRegistration is false", async () => {
+    app = await buildApp({
+      logLevel: "silent",
+      auth: createTestAuthDeps(),
+      allowPublicRegistration: false,
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/register",
+      payload: credentials,
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe("FORBIDDEN");
+  });
+
+  it("rate limits login attempts per IP", async () => {
+    const counts = new Map<string, number>();
+    const auth = createTestAuthDeps();
+    auth.rateLimitStore = {
+      async increment(key) {
+        const next = (counts.get(key) ?? 0) + 1;
+        counts.set(key, next);
+        return next;
+      },
+    };
+    app = await buildApp({ logLevel: "silent", auth });
+
+    for (let i = 0; i < 10; i++) {
+      const attempt = await app.inject({
+        method: "POST",
+        url: "/v1/auth/login",
+        payload: { ...credentials, password: "wrong-password" },
+      });
+      expect(attempt.statusCode).toBe(401);
+    }
+
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { ...credentials, password: "wrong-password" },
+    });
+
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error.code).toBe("RATE_LIMIT_EXCEEDED");
+    expect(blocked.headers["x-ratelimit-limit"]).toBe("10");
+    expect(blocked.headers["x-ratelimit-remaining"]).toBe("0");
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+  });
 });

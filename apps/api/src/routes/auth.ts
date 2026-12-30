@@ -10,6 +10,10 @@ import {
   generateCsrfToken,
   sessionCookieOptions,
 } from "../lib/session-cookie.js";
+import type { RateLimitStore } from "../services/rate-limit.service.js";
+
+const LOGIN_RATE_LIMIT_MAX = 10;
+const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 
 export interface AuthUser {
   id: string;
@@ -19,6 +23,7 @@ export interface AuthUser {
 
 export interface AuthDeps {
   sessionStore: SessionStore;
+  rateLimitStore?: RateLimitStore;
   findUserByEmail: (email: string) => Promise<AuthUser | null>;
   findUserById: (id: string) => Promise<{ id: string; email: string } | null>;
   createUser: (email: string, passwordHash: string) => Promise<{ id: string; email: string }>;
@@ -27,6 +32,7 @@ export interface AuthDeps {
 export interface AuthRoutesOptions {
   deps: AuthDeps;
   secureCookies: boolean;
+  allowPublicRegistration?: boolean;
 }
 
 const authBodySchema = z.object({
@@ -36,7 +42,7 @@ const authBodySchema = z.object({
 
 export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
   app,
-  { deps, secureCookies },
+  { deps, secureCookies, allowPublicRegistration = true },
 ) => {
   async function startSession(reply: FastifyReply, userId: string) {
     reply.setCookie(
@@ -47,6 +53,10 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
     reply.setCookie(CSRF_COOKIE, generateCsrfToken(), csrfCookieOptions(secureCookies));
   }
   app.post("/v1/auth/register", async (request, reply) => {
+    if (!allowPublicRegistration) {
+      throw new AppError(403, "FORBIDDEN", "Public registration is disabled.");
+    }
+
     const body = authBodySchema.parse(request.body);
     const existing = await deps.findUserByEmail(body.email);
     if (existing) {
@@ -60,6 +70,31 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (
   });
 
   app.post("/v1/auth/login", async (request, reply) => {
+    if (deps.rateLimitStore) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const windowId = Math.floor(nowSeconds / LOGIN_RATE_LIMIT_WINDOW_SECONDS);
+      const resetAt = (windowId + 1) * LOGIN_RATE_LIMIT_WINDOW_SECONDS;
+      const key = `login:ratelimit:${request.ip}:${windowId}`;
+      const count = await deps.rateLimitStore.increment(
+        key,
+        LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+      );
+      const remaining = Math.max(0, LOGIN_RATE_LIMIT_MAX - count);
+
+      reply.header("X-RateLimit-Limit", String(LOGIN_RATE_LIMIT_MAX));
+      reply.header("X-RateLimit-Remaining", String(remaining));
+      reply.header("X-RateLimit-Reset", String(resetAt));
+
+      if (count > LOGIN_RATE_LIMIT_MAX) {
+        reply.header("Retry-After", String(Math.max(1, resetAt - nowSeconds)));
+        throw new AppError(
+          429,
+          "RATE_LIMIT_EXCEEDED",
+          "Too many login attempts. Please try again later.",
+        );
+      }
+    }
+
     const body = authBodySchema.parse(request.body);
     const user = await deps.findUserByEmail(body.email);
 

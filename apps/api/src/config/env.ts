@@ -5,18 +5,20 @@ const optionalApiKey = z.preprocess(
   z.string().min(1).optional(),
 );
 
-const booleanFlag = z.preprocess((value) => {
-  if (value === undefined || value === "") {
-    return false;
-  }
-  if (value === true || value === "true") {
-    return true;
-  }
-  if (value === false || value === "false") {
-    return false;
-  }
-  return value;
-}, z.boolean());
+function booleanFlag(defaultValue: boolean) {
+  return z.preprocess((value) => {
+    if (value === undefined || value === "") {
+      return defaultValue;
+    }
+    if (value === true || value === "true") {
+      return true;
+    }
+    if (value === false || value === "false") {
+      return false;
+    }
+    return value;
+  }, z.boolean());
+}
 
 const envSchema = z
   .object({
@@ -30,10 +32,12 @@ const envSchema = z
     DATABASE_URL: z.string().url(),
     REDIS_URL: z.string().url(),
     CORS_ORIGIN: z.string().url(),
+    ALLOW_PUBLIC_REGISTRATION: booleanFlag(true),
+    TRUST_PROXY: booleanFlag(false),
     GROQ_API_KEY: optionalApiKey,
     OPENROUTER_API_KEY: optionalApiKey,
     GEMINI_API_KEY: optionalApiKey,
-    ENABLE_MOCK_PROVIDER: booleanFlag.default(false),
+    ENABLE_MOCK_PROVIDER: booleanFlag(false),
     MOCK_PROVIDER_LATENCY_MS: z.coerce
       .number()
       .int()
