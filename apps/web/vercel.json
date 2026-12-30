@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/v1/:path*",
+      "destination": "https://llm-gateway-api-sbig.onrender.com/v1/:path*"
+    },
+    {
+      "source": "/health/:path*",
+      "destination": "https://llm-gateway-api-sbig.onrender.com/health/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
