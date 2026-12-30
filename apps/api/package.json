@@ -12,7 +12,10 @@
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "tsx --env-file=../../.env prisma/seed.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "loadtest:enable-mock": "tsx --env-file=../../.env prisma/mock-model.ts enable",
+    "loadtest:cleanup": "tsx --env-file=../../.env prisma/mock-model.ts cleanup",
+    "loadtest:server": "node --env-file=../../.env scripts/start-loadtest.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

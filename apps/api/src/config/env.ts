@@ -5,19 +5,51 @@ const optionalApiKey = z.preprocess(
   z.string().min(1).optional(),
 );
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  LOG_LEVEL: z
-    .enum(["fatal", "error", "warn", "info", "debug", "trace"])
-    .default("info"),
-  DATABASE_URL: z.string().url(),
-  REDIS_URL: z.string().url(),
-  CORS_ORIGIN: z.string().url(),
-  GROQ_API_KEY: optionalApiKey,
-  OPENROUTER_API_KEY: optionalApiKey,
-  GEMINI_API_KEY: optionalApiKey,
-});
+const booleanFlag = z.preprocess((value) => {
+  if (value === undefined || value === "") {
+    return false;
+  }
+  if (value === true || value === "true") {
+    return true;
+  }
+  if (value === false || value === "false") {
+    return false;
+  }
+  return value;
+}, z.boolean());
+
+const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    LOG_LEVEL: z
+      .enum(["fatal", "error", "warn", "info", "debug", "trace"])
+      .default("info"),
+    DATABASE_URL: z.string().url(),
+    REDIS_URL: z.string().url(),
+    CORS_ORIGIN: z.string().url(),
+    GROQ_API_KEY: optionalApiKey,
+    OPENROUTER_API_KEY: optionalApiKey,
+    GEMINI_API_KEY: optionalApiKey,
+    ENABLE_MOCK_PROVIDER: booleanFlag.default(false),
+    MOCK_PROVIDER_LATENCY_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(10_000)
+      .default(0),
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.ENABLE_MOCK_PROVIDER) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ENABLE_MOCK_PROVIDER"],
+        message: "Mock provider cannot be enabled when NODE_ENV is production.",
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

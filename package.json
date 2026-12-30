@@ -12,6 +12,9 @@
     "test:api": "npm run test --workspace=apps/api",
     "test:web": "npm run test --workspace=apps/web",
     "typecheck:api": "npm run typecheck --workspace=apps/api",
-    "typecheck:web": "npm run typecheck --workspace=apps/web"
+    "typecheck:web": "npm run typecheck --workspace=apps/web",
+    "loadtest:prepare": "npm run build:api && npm run loadtest:enable-mock --workspace=apps/api",
+    "loadtest:server": "npm run loadtest:server --workspace=apps/api",
+    "loadtest:cleanup": "npm run loadtest:cleanup --workspace=apps/api"
   }
 }
