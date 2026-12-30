@@ -1,14 +1,32 @@
 import type { Env } from "../config/env.js";
+import { MockProvider } from "./mock.provider.js";
 import { OpenAiCompatibleProvider } from "./openai-compatible.provider.js";
 import type { LlmProvider } from "./types.js";
 
 export type ProviderRegistry = Map<string, LlmProvider>;
 
+export interface ProviderRegistryEnv {
+  NODE_ENV?: Env["NODE_ENV"];
+  GROQ_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  ENABLE_MOCK_PROVIDER?: boolean;
+  MOCK_PROVIDER_LATENCY_MS?: number;
+}
+
 export function createProviderRegistry(
-  env: Pick<Env, "GROQ_API_KEY" | "OPENROUTER_API_KEY" | "GEMINI_API_KEY">,
+  env: ProviderRegistryEnv,
   fetchFn?: typeof fetch,
 ): ProviderRegistry {
   const registry: ProviderRegistry = new Map();
+
+  if (env.ENABLE_MOCK_PROVIDER === true && env.NODE_ENV !== "production") {
+    registry.set(
+      "mock",
+      new MockProvider({ latencyMs: env.MOCK_PROVIDER_LATENCY_MS ?? 0 }),
+    );
+    return registry;
+  }
 
   if (env.GROQ_API_KEY) {
     registry.set(

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { loadEnv } from "../src/config/env.js";
 import { AppError } from "../src/lib/errors.js";
+import { MockProvider } from "../src/providers/mock.provider.js";
 import { OpenAiCompatibleProvider } from "../src/providers/openai-compatible.provider.js";
 import { createProviderRegistry } from "../src/providers/registry.js";
 
@@ -229,5 +231,99 @@ describe("createProviderRegistry", () => {
     expect(bodies.get("groq")?.stream_options).toEqual({ include_usage: true });
     expect(bodies.get("gemini")?.stream_options).toEqual({ include_usage: true });
     expect(bodies.get("openrouter")).not.toHaveProperty("stream_options");
+  });
+
+  it("isolates the registry to only the mock provider when ENABLE_MOCK_PROVIDER is true in non-production", () => {
+    const registry = createProviderRegistry({
+      NODE_ENV: "test",
+      ENABLE_MOCK_PROVIDER: true,
+      GROQ_API_KEY: "groq-key",
+      OPENROUTER_API_KEY: "or-key",
+      GEMINI_API_KEY: "gem-key",
+    });
+
+    expect(Array.from(registry.keys())).toEqual(["mock"]);
+  });
+
+  it("never registers the mock provider by default or in production", () => {
+    const defaultRegistry = createProviderRegistry({
+      NODE_ENV: "development",
+      ENABLE_MOCK_PROVIDER: false,
+      GROQ_API_KEY: "groq-key",
+    });
+    expect(Array.from(defaultRegistry.keys())).toEqual(["groq"]);
+
+    const prodRegistry = createProviderRegistry({
+      NODE_ENV: "production",
+      ENABLE_MOCK_PROVIDER: true,
+      GROQ_API_KEY: "groq-key",
+    });
+    expect(Array.from(prodRegistry.keys())).toEqual(["groq"]);
+  });
+});
+
+describe("MockProvider and env guards", () => {
+  const baseEnv = {
+    DATABASE_URL: "postgresql://gateway:pw@localhost:5432/llm_gateway",
+    REDIS_URL: "redis://localhost:6379",
+    CORS_ORIGIN: "http://localhost:5173",
+  };
+
+  it("defaults ENABLE_MOCK_PROVIDER to false and rejects enabling it in production", () => {
+    const parsedDefault = loadEnv({ ...baseEnv });
+    expect(parsedDefault.ENABLE_MOCK_PROVIDER).toBe(false);
+    expect(parsedDefault.MOCK_PROVIDER_LATENCY_MS).toBe(0);
+
+    const parsedTest = loadEnv({
+      ...baseEnv,
+      NODE_ENV: "test",
+      ENABLE_MOCK_PROVIDER: "true",
+      MOCK_PROVIDER_LATENCY_MS: "5",
+    });
+    expect(parsedTest.ENABLE_MOCK_PROVIDER).toBe(true);
+    expect(parsedTest.MOCK_PROVIDER_LATENCY_MS).toBe(5);
+
+    expect(() =>
+      loadEnv({
+        ...baseEnv,
+        NODE_ENV: "production",
+        ENABLE_MOCK_PROVIDER: "true",
+      }),
+    ).toThrow(/Mock provider cannot be enabled when NODE_ENV is production/);
+  });
+
+  it("returns deterministic OpenAI-compatible completions and SSE usage streams", async () => {
+    const provider = new MockProvider();
+
+    const completion = await provider.chatCompletion({
+      model: "mock/load-test",
+      messages: [{ role: "user", content: "Hello load test" }],
+    });
+
+    expect(completion.object).toBe("chat.completion");
+    expect(completion.model).toBe("mock/load-test");
+    expect(completion.choices[0]?.message.content).toContain("Mock completion");
+    expect(completion.usage.total_tokens).toBe(
+      completion.usage.prompt_tokens + completion.usage.completion_tokens,
+    );
+
+    const stream = await provider.chatCompletionStream({
+      model: "mock/load-test",
+      messages: [{ role: "user", content: "Stream load test" }],
+      stream: true,
+    });
+
+    const decoder = new TextDecoder();
+    const reader = stream.getReader();
+    let raw = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+    }
+
+    expect(raw).toContain("Mock ");
+    expect(raw).toContain('"usage"');
+    expect(raw).toContain("data: [DONE]\n\n");
   });
 });
